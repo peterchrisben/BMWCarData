@@ -7,7 +7,28 @@
     { "type": "ValidationTextBox", "name": "VIN", "caption": "Fahrgestellnummer (VIN) – leer lassen, wird nach der Anmeldung automatisch eingetragen", "width": "420px" },
     { "type": "CheckBox", "name": "CreateVariables", "caption": "Neue Werte automatisch als Variablen anlegen" },
     {
+      "type": "ExpansionPanel", "name": "ValuePanel", "caption": "Werte auswählen", "items": [
+        { "type": "Label", "caption": "Hier stehen alle Werte, die BMW bisher geschickt hat. Häkchen raus = Variable wird gelöscht und der Wert künftig ignoriert (der BMW-Datenstream muss dafür nicht geändert werden). Häkchen wieder rein = Variable kommt mit dem nächsten Wert von BMW zurück. Wirksam nach „Änderungen übernehmen“." },
+        { "type": "RowLayout", "items": [
+          { "type": "Button", "caption": "Alle anwählen", "onClick": "BMWCD_SelectAllValues($id, true);" },
+          { "type": "Button", "caption": "Alle abwählen", "onClick": "BMWCD_SelectAllValues($id, false);" }
+        ]},
+        {
+          "type": "List", "name": "ValueSelection", "caption": "Empfangene Werte", "rowCount": 20, "add": false, "delete": false,
+          "columns": [
+            { "caption": "Anzeigen", "name": "Show", "width": "90px", "add": true, "edit": { "type": "CheckBox" } },
+            { "caption": "Thema", "name": "Group", "width": "200px", "add": "" },
+            { "caption": "Name", "name": "Name", "width": "300px", "add": "" },
+            { "caption": "Aktueller Wert", "name": "Value", "width": "180px", "add": "" },
+            { "caption": "BMW-Schlüssel", "name": "Descriptor", "width": "auto", "add": "", "save": true }
+          ],
+          "values": []
+        }
+      ]
+    },
+    {
       "type": "ExpansionPanel", "caption": "Erweitert", "items": [
+        { "type": "CheckBox", "name": "SortVariables", "caption": "Variablen automatisch nach Themen sortieren (Batterie & Laden, Reichweite, Fahrzeug, Position, Türen …)" },
         { "type": "CheckBox", "name": "ShowValueTime", "caption": "Zu jedem Wert zusätzlich den Zeitpunkt der Messung im Fahrzeug anlegen" },
         { "type": "NumberSpinner", "name": "KeepAlive", "caption": "Verbindung prüfen alle", "suffix": "Sekunden", "minimum": 30, "maximum": 300 }
       ]

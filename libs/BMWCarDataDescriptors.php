@@ -164,6 +164,51 @@ final class BMWCarDataDescriptors
         'vehicle.electricalSystem.battery.stateOfChargePlausibility',
     ];
 
+    /** Gruppen in Anzeige-Reihenfolge */
+    public const GROUPS = [
+        'laden'     => 'Batterie & Laden',
+        'verbrauch' => 'Reichweite & Verbrauch',
+        'fahrt'     => 'Fahrzeug & Fahrten',
+        'position'  => 'Position & Navigation',
+        'tueren'    => 'Türen, Fenster & Klappen',
+        'klima'     => 'Klima & Vorklimatisierung',
+        'reifen'    => 'Reifen',
+        'service'   => 'Service & 12-V-Batterie',
+        'info'      => 'Fahrzeuginfo',
+        'sonstiges' => 'Sonstiges'
+    ];
+
+    /** Zuordnung Schlüssel → Gruppe (erste passende Regel gewinnt) */
+    private const GROUP_RULES = [
+        '/navigation|learningNavigation/'                                                         => 'position',
+        '/consumptionOverLifeTime|[Rr]ange|fuelSystem|hvsMaxEnergyAbsolute|recuperation|energyConsumption/' => 'verbrauch',
+        '/climate|[Pp]re[Cc]onditioning|hvac|seat|steering/'                                    => 'klima',
+        '/batteryManagement|powertrain\.electric|electricEngine|chargingPort|body\.flap|tractionBattery/' => 'laden',
+        '/cabin\.door|cabin\.window|sunroof|convertible|body\.hood|body\.trunk|antiTheft|body\.lights|mirror/' => 'tueren',
+        '/chassis|tire/'                                                                          => 'reifen',
+        '/status\.|serviceDemand|sevice|teleservice|electricalSystem|diagnostic|electronicControlUnit/' => 'service',
+        '/trip\.|vehicle\.vehicle\.|isMoving|drivetrain\.engine|[Ss]peed|internalCombustionEngine/' => 'fahrt',
+        '/vehicleIdentification|infotainment|sim\.|look\.|extras|privacy|channel|timeSetting/' => 'info'
+    ];
+
+    /** Gruppe eines Datenpunkts */
+    public static function Group(string $descriptor): string
+    {
+        foreach (self::GROUP_RULES as $pattern => $group) {
+            if (preg_match($pattern, $descriptor)) {
+                return $group;
+            }
+        }
+        return 'sonstiges';
+    }
+
+    /** Rang innerhalb der Gruppe: bekannte Werte in Tabellen-Reihenfolge, sonst null (→ alphabetisch dahinter) */
+    public static function Rank(string $descriptor): ?int
+    {
+        $index = array_search($descriptor, array_keys(self::NAMES), true);
+        return $index === false ? null : (int) $index;
+    }
+
     /** Lesbarer Name: bekannte Übersetzung oder aus dem Schlüssel gebildet */
     public static function Name(string $descriptor): string
     {

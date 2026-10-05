@@ -1,6 +1,6 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 2)
+Aktuelle Version: 1.0 (Build 3)
 
 Fahrzeugdaten von BMW (und MINI) **live** in IP-Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
@@ -41,6 +41,23 @@ Die Client ID gibt es nicht in der My-BMW-App, sondern nur auf der Webseite.
 7. Weiter unten im Abschnitt **„CARDATA STREAMING“** auf **„Datenstream konfigurieren“** klicken. Dort alle Werte (Attribute) anhaken, die in Symcon ankommen sollen, und speichern. Erst danach richtet BMW den Stream ein – ohne diesen Schritt kommen keine Live-Daten.
    Später kannst du hier jederzeit Werte hinzufügen oder entfernen; neue Werte legt das Modul automatisch als Variable an.
 
+   **Tipp: Einfach alles anhaken.** BMW zeigt rund 245 Werte für alle Antriebsarten. Was dein Fahrzeug nicht hat (z. B. Tank beim Elektroauto), schickt BMW nie – das Modul legt nur Variablen für Werte an, die wirklich ankommen. Damit du nicht jeden Haken einzeln setzen musst: auf der Seite „Datenstream konfigurieren“ **F12** drücken → Reiter **Konsole** → folgendes einfügen → Enter → danach auf der Seite **speichern**:
+
+   ```js
+   (async () => {
+     for (let i = 0; i < 40; i++) {
+       const b = [...document.querySelectorAll('button, a')].find(x => /mehr laden|mehr anzeigen|load more/i.test(x.textContent));
+       if (!b) break;
+       b.click();
+       await new Promise(r => setTimeout(r, 800));
+     }
+     let n = 0;
+     document.querySelectorAll('input[type=checkbox]').forEach(c => { if (!c.checked && !c.disabled) { c.click(); n++; } });
+     console.log(n + ' Häkchen gesetzt');
+   })();
+   ```
+   Chrome verlangt beim ersten Einfügen evtl. die Eingabe `allow pasting`. Meldet die Konsole „0 Häkchen gesetzt“, hat BMW die Seite geändert – dann bitte von Hand anhaken.
+
 **Kein Bereich „BMW CarData“ zu sehen?**
 - Das Fahrzeug muss in deiner BMW ID als **Hauptnutzer** hinterlegt sein (in der My-BMW-App: Fahrzeug hinzugefügt und bestätigt). Als Zweitnutzer gibt es keinen CarData-Zugang.
 - Unbedingt die **deutsche** Seite (bmw.de) verwenden – das Fahrzeug muss im selben Land registriert sein.
@@ -66,7 +83,8 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 - Das Tageslimit von 50 gilt nur für die **API** (Button „Aktuelle Werte jetzt abrufen“, VIN-Ermittlung). Daten aus dem **Stream** zählen nicht dazu. Der Zähler im Modul beginnt um Mitternacht neu. Nutzen andere Programme dieselbe BMW ID für API-Abrufe, zählt BMW diese mit – meldet BMW „Limit erreicht“, setzt das Modul den Zähler auf 0.
 - Die Anmeldung bleibt gültig, solange Symcon die Tokens regelmäßig erneuert. War Symcon länger aus (ca. 2 Wochen), einfach neu anmelden.
 - Pro CarData Client ist nur **eine** Stream-Verbindung sinnvoll. Wer den Stream parallel z. B. in Home Assistant nutzt, legt dafür einen eigenen Client an.
-- Variablen, die du nicht brauchst, kannst du einfach löschen. Möchtest du keine neuen mehr bekommen, nimm das Häkchen „Neue Werte automatisch als Variablen anlegen“ raus.
+- Die Variablen werden automatisch nach Themen sortiert: **Batterie & Laden → Reichweite & Verbrauch → Fahrzeug & Fahrten → Position → Türen, Fenster & Klappen → Klima → Reifen → Service & 12-V-Batterie → Fahrzeuginfo → Sonstiges**. Innerhalb eines Themas stehen die wichtigsten Werte oben, der Rest alphabetisch. Wer selbst sortieren möchte, schaltet das unter „Erweitert“ aus.
+- Werte, die du nicht sehen willst, wählst du in der Instanz unter **„Werte auswählen“** ab (Häkchen raus → Änderungen übernehmen). Die Variable verschwindet und kommt auch nicht wieder – am BMW-Datenstream musst du nichts ändern. Neue Werte erscheinen immer erst einmal; Häkchen wieder rein holt eine Variable mit dem nächsten Wert von BMW zurück. Möchtest du keine neuen mehr bekommen, nimm das Häkchen „Neue Werte automatisch als Variablen anlegen“ raus.
 
 ## Instanz-Status
 

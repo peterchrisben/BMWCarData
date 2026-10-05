@@ -42,6 +42,8 @@ class BMWCarData extends IPSModule
         $this->RegisterPropertyString('VIN', '');
         $this->RegisterPropertyBoolean('CreateVariables', true);
         $this->RegisterPropertyBoolean('ShowValueTime', false);
+        $this->RegisterPropertyBoolean('SortVariables', true);
+        $this->RegisterPropertyString('ValueSelection', '[]');
         $this->RegisterPropertyInteger('KeepAlive', 60);
 
         $this->RegisterAttributeString('AccessToken', '');
@@ -86,6 +88,8 @@ class BMWCarData extends IPSModule
             'DIGITS'       => 0
         ], 3);
         $this->UpdateApiVariable();
+        $this->RemoveHiddenVariables();
+        $this->SortValueVariables();
 
         $parentID = $this->GetParentID();
         if ($parentID > 0) {
@@ -182,7 +186,28 @@ class BMWCarData extends IPSModule
             }
         }
         unset($item);
+
+        // Liste „Werte auswählen“ füllen
+        foreach ($form['elements'] as &$element) {
+            if (($element['type'] ?? '') === 'ExpansionPanel' && ($element['name'] ?? '') === 'ValuePanel') {
+                $rows = $this->BuildValueRows(null);
+                $element['caption'] = 'Werte auswählen (' . count(array_filter($rows, fn($r) => $r['Show'])) . ' von ' . count($rows) . ' angezeigt)';
+                foreach ($element['items'] as &$sub) {
+                    if (($sub['name'] ?? '') === 'ValueSelection') {
+                        $sub['values'] = $rows;
+                    }
+                }
+                unset($sub);
+            }
+        }
+        unset($element);
         return json_encode($form);
+    }
+
+    /** Alle Werte in der Auswahlliste an- (true) oder abwählen (false). Wirksam nach „Änderungen übernehmen“. */
+    public function SelectAllValues(bool $show): void
+    {
+        $this->UpdateFormField('ValueSelection', 'values', json_encode($this->BuildValueRows($show)));
     }
 
     public function RequestAction($Ident, $Value)
@@ -706,6 +731,8 @@ class BMWCarData extends IPSModule
         $showTime = $this->ReadPropertyBoolean('ShowValueTime');
         $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
         $knownChanged = false;
+        $created = false;
+        $hidden = $this->HiddenDescriptors();
         $count = 0;
 
         foreach ($values as $descriptor => $entry) {
@@ -720,6 +747,9 @@ class BMWCarData extends IPSModule
             $unit = isset($entry['unit']) ? (string) $entry['unit'] : null;
             $ident = BMWCarDataDescriptors::Ident($descriptor);
 
+            if (isset($hidden[$descriptor])) {
+                continue;   // vom Benutzer abgewählt
+            }
             if (!in_array($descriptor, $known, true)) {
                 $known[] = $descriptor;
                 $knownChanged = true;
@@ -730,7 +760,8 @@ class BMWCarData extends IPSModule
                 if (!$create) {
                     continue;
                 }
-                $this->CreateValueVariable($ident, $descriptor, $value, $unit, count($known));
+                $this->CreateValueVariable($ident, $descriptor, $value, $unit);
+                $created = true;
             }
             $this->WriteValue($ident, $value);
             $count++;
@@ -740,7 +771,8 @@ class BMWCarData extends IPSModule
                 if ($ts !== false) {
                     $tIdent = $ident . '_T';
                     if (!@$this->GetIDForIdent($tIdent)) {
-                        $this->RegisterVariableInteger($tIdent, BMWCarDataDescriptors::Name($descriptor) . ' (Zeitpunkt)', '~UnixTimestamp', 1000 + count($known));
+                        $this->RegisterVariableInteger($tIdent, BMWCarDataDescriptors::Name($descriptor) . ' (Zeitpunkt)', '~UnixTimestamp', 9000);
+                        $created = true;
                     }
                     if ($this->GetValue($tIdent) !== $ts) {
                         $this->SetValue($tIdent, $ts);
@@ -752,16 +784,130 @@ class BMWCarData extends IPSModule
         if ($knownChanged) {
             $this->WriteAttributeString('Descriptors', json_encode($known));
         }
+        if ($created) {
+            $this->SortValueVariables();
+        }
         if ($count > 0) {
             $this->SetValue('LastMessage', time());
         }
         return $count;
     }
 
-    private function CreateValueVariable(string $ident, string $descriptor, $value, ?string $unit, int $position): void
+    /**
+     * Sortiert die Wert-Variablen nach Gruppen (Batterie & Laden, Reichweite, Fahrzeug, Position, Türen, …).
+     * Innerhalb einer Gruppe: wichtige Werte zuerst, danach alphabetisch. Zeitpunkt-Variablen direkt unter ihrem Wert.
+     */
+    private function SortValueVariables(): void
+    {
+        if (!$this->ReadPropertyBoolean('SortVariables')) {
+            return;
+        }
+        $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
+        $groups = array_fill_keys(array_keys(BMWCarDataDescriptors::GROUPS), []);
+        foreach ($known as $descriptor) {
+            $varID = @$this->GetIDForIdent(BMWCarDataDescriptors::Ident($descriptor));
+            if (!$varID) {
+                continue;
+            }
+            $groups[BMWCarDataDescriptors::Group($descriptor)][] = [
+                'id'   => $varID,
+                'rank' => BMWCarDataDescriptors::Rank($descriptor),
+                'name' => IPS_GetName($varID),
+                'time' => @$this->GetIDForIdent(BMWCarDataDescriptors::Ident($descriptor) . '_T')
+            ];
+        }
+        $groupIndex = 0;
+        foreach ($groups as $entries) {
+            $groupIndex++;
+            usort($entries, function (array $a, array $b): int {
+                if ($a['rank'] !== null || $b['rank'] !== null) {
+                    if ($a['rank'] === null) {
+                        return 1;
+                    }
+                    if ($b['rank'] === null) {
+                        return -1;
+                    }
+                    return $a['rank'] <=> $b['rank'];
+                }
+                return strnatcasecmp($a['name'], $b['name']);
+            });
+            $position = $groupIndex * 1000;
+            foreach ($entries as $entry) {
+                $position += 2;
+                $this->SetPositionIfChanged($entry['id'], $position);
+                if ($entry['time']) {
+                    $this->SetPositionIfChanged((int) $entry['time'], $position + 1);
+                }
+            }
+        }
+    }
+
+    /** Abgewählte Datenpunkte als Set [Schlüssel => true] */
+    private function HiddenDescriptors(): array
+    {
+        $hidden = [];
+        $rows = json_decode($this->ReadPropertyString('ValueSelection'), true);
+        foreach ((array) $rows as $row) {
+            if (is_array($row) && isset($row['Descriptor']) && empty($row['Show'])) {
+                $hidden[(string) $row['Descriptor']] = true;
+            }
+        }
+        return $hidden;
+    }
+
+    /** Variablen abgewählter Werte entfernen */
+    private function RemoveHiddenVariables(): void
+    {
+        foreach (array_keys($this->HiddenDescriptors()) as $descriptor) {
+            $ident = BMWCarDataDescriptors::Ident($descriptor);
+            foreach ([$ident, $ident . '_T'] as $id) {
+                if (@$this->GetIDForIdent($id)) {
+                    $this->UnregisterVariable($id);
+                }
+            }
+        }
+    }
+
+    /** Zeilen für die Auswahlliste: alle bisher empfangenen Werte, nach Thema sortiert. $force setzt alle Häkchen. */
+    private function BuildValueRows(?bool $force): array
+    {
+        $hidden = $this->HiddenDescriptors();
+        $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
+        // auch abgewählte Werte aufführen, falls sie (noch) nicht in der Liste der empfangenen stehen
+        $known = array_values(array_unique(array_merge($known, array_keys($hidden))));
+        $groupOrder = array_flip(array_keys(BMWCarDataDescriptors::GROUPS));
+        $rows = [];
+        foreach ($known as $descriptor) {
+            $group = BMWCarDataDescriptors::Group($descriptor);
+            $varID = @$this->GetIDForIdent(BMWCarDataDescriptors::Ident($descriptor));
+            $rows[] = [
+                'Show'       => $force ?? !isset($hidden[$descriptor]),
+                'Group'      => BMWCarDataDescriptors::GROUPS[$group],
+                'Name'       => $varID ? IPS_GetName($varID) : BMWCarDataDescriptors::Name($descriptor),
+                'Value'      => $varID ? GetValueFormatted($varID) : '–',
+                'Descriptor' => $descriptor,
+                'sortGroup'  => $groupOrder[$group]
+            ];
+        }
+        usort($rows, fn($a, $b) => [$a['sortGroup'], $a['Name']] <=> [$b['sortGroup'], $b['Name']]);
+        foreach ($rows as &$row) {
+            unset($row['sortGroup']);
+        }
+        unset($row);
+        return $rows;
+    }
+
+    private function SetPositionIfChanged(int $objectID, int $position): void
+    {
+        if ((IPS_GetObject($objectID)['ObjectPosition'] ?? -1) !== $position) {
+            IPS_SetPosition($objectID, $position);
+        }
+    }
+
+    private function CreateValueVariable(string $ident, string $descriptor, $value, ?string $unit): void
     {
         $name = BMWCarDataDescriptors::Name($descriptor);
-        $position += 10;
+        $position = 9000;   // endgültige Position setzt SortValueVariables()
         if (is_bool($value)) {
             $this->RegisterVariableBoolean($ident, $name, '~Switch', $position);
         } elseif (is_int($value) || is_float($value) || (is_string($value) && is_numeric($value))) {

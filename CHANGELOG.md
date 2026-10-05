@@ -2,6 +2,16 @@
 
 ## Version 1.0
 
+### Build 3 (05.10.2026)
+
+#### Neu
+- Variablen werden automatisch nach Themen sortiert (Batterie & Laden, Reichweite & Verbrauch, Fahrzeug & Fahrten, Position, Türen/Fenster/Klappen, Klima, Reifen, Service, Fahrzeuginfo, Sonstiges); wichtigste Werte zuerst, Rest alphabetisch, Zeitpunkt direkt unter dem Wert
+- Einstellung „Variablen automatisch nach Themen sortieren“ (Erweitert, Standard an)
+- Neuer Bereich „Werte auswählen“: Liste aller empfangenen Werte (Thema, Name, aktueller Wert) mit Häkchen; abgewählte Werte werden gelöscht und ignoriert, ohne den BMW-Datenstream ändern zu müssen. Neue Werte sind standardmäßig sichtbar. Buttons „Alle anwählen/abwählen“
+
+#### Dokumentation
+- Tipp „alles anhaken“ inkl. Konsolen-Skript für die BMW-Seite „Datenstream konfigurieren“
+
 ### Build 2 (05.10.2026)
 
 #### Neu
