@@ -1,6 +1,6 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 3)
+Aktuelle Version: 1.0 (Build 4)
 
 Fahrzeugdaten von BMW (und MINI) **live** in IP-Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
@@ -84,6 +84,7 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 - Die Anmeldung bleibt gültig, solange Symcon die Tokens regelmäßig erneuert. War Symcon länger aus (ca. 2 Wochen), einfach neu anmelden.
 - Pro CarData Client ist nur **eine** Stream-Verbindung sinnvoll. Wer den Stream parallel z. B. in Home Assistant nutzt, legt dafür einen eigenen Client an.
 - Die Variablen werden automatisch nach Themen sortiert: **Batterie & Laden → Reichweite & Verbrauch → Fahrzeug & Fahrten → Position → Türen, Fenster & Klappen → Klima → Reifen → Service & 12-V-Batterie → Fahrzeuginfo → Sonstiges**. Innerhalb eines Themas stehen die wichtigsten Werte oben, der Rest alphabetisch. Wer selbst sortieren möchte, schaltet das unter „Erweitert“ aus.
+- **Namen und Werte auf Deutsch** (Standard an): Alle rund 290 Werte aus dem BMW-Katalog haben einen verständlichen deutschen Namen, Textwerte werden übersetzt (z. B. `NOCHARGING` → „Lädt nicht“, `PRICE_OPTIMIZED` → „Preisoptimiert“, `CHARGING_CABLE_NOT_LOCKED` → „Nicht verriegelt“), Ja/Nein-Werte bekommen passende Beschriftungen („Offen/Geschlossen“, „Eingesteckt/Nicht eingesteckt“, „Fährt/Steht“ …) und Datumswerte werden als „05.10.2026 09:59“ angezeigt. Ideal für die Visualisierung. Schaltest du das Häkchen aus, stehen wieder die Rohdaten von BMW in den Variablen – praktisch für eigene Skripte. Von dir umbenannte Variablen behalten ihren Namen.
 - Werte, die du nicht sehen willst, wählst du in der Instanz unter **„Werte auswählen“** ab (Häkchen raus → Änderungen übernehmen). Die Variable verschwindet und kommt auch nicht wieder – am BMW-Datenstream musst du nichts ändern. Neue Werte erscheinen immer erst einmal; Häkchen wieder rein holt eine Variable mit dem nächsten Wert von BMW zurück. Möchtest du keine neuen mehr bekommen, nimm das Häkchen „Neue Werte automatisch als Variablen anlegen“ raus.
 
 ## Instanz-Status
@@ -112,6 +113,10 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 - Stream: MQTT 3.1.1 über TLS zu `customer.streaming-cardata.bmwgroup.com:9000`, Benutzer = GCID, Passwort = id_token, Topic `GCID/VIN`
 - Anmeldung: OAuth 2.0 Device Code Flow mit PKCE (`customer.bmwgroup.com/gcdm/oauth/…`)
 - API: `api-cardata.bmwgroup.com` (Container + telematicData)
+
+## Danke
+
+Die Liste der BMW-Datenpunkte und ihrer möglichen Werte stammt aus dem offiziellen BMW-CarData-Telematikkatalog, aufbereitet im Projekt [BavarianData](https://github.com/JustChr/BavarianData) (MIT-Lizenz, © Chris Krammer und Mitwirkende). Die deutschen Kurznamen und Übersetzungen sind für dieses Modul neu erstellt.
 
 ## Lizenz
 

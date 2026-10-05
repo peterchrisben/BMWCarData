@@ -6,6 +6,7 @@
     { "type": "ValidationTextBox", "name": "ClientID", "caption": "Client ID aus dem BMW-Portal", "width": "420px" },
     { "type": "ValidationTextBox", "name": "VIN", "caption": "Fahrgestellnummer (VIN) – leer lassen, wird nach der Anmeldung automatisch eingetragen", "width": "420px" },
     { "type": "CheckBox", "name": "CreateVariables", "caption": "Neue Werte automatisch als Variablen anlegen" },
+    { "type": "CheckBox", "name": "Translate", "caption": "Namen und Werte auf Deutsch anzeigen (z. B. „Lädt nicht“ statt NOCHARGING, „Offen/Geschlossen“ statt An/Aus)" },
     {
       "type": "ExpansionPanel", "name": "ValuePanel", "caption": "Werte auswählen", "items": [
         { "type": "Label", "caption": "Hier stehen alle Werte, die BMW bisher geschickt hat. Häkchen raus = Variable wird gelöscht und der Wert künftig ignoriert (der BMW-Datenstream muss dafür nicht geändert werden). Häkchen wieder rein = Variable kommt mit dem nächsten Wert von BMW zurück. Wirksam nach „Änderungen übernehmen“." },

@@ -8,6 +8,7 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 |---|---|
 | Client ID | Aus dem BMW-Portal (BMW CarData → CarData Client erstellen) |
 | Fahrgestellnummer (VIN) | Leer lassen – wird nach der Anmeldung automatisch eingetragen |
+| Namen und Werte auf Deutsch anzeigen | Verständliche Namen, übersetzte Textwerte und Ja/Nein-Beschriftungen (Standard an). Aus = BMW-Rohdaten |
 | Neue Werte automatisch als Variablen anlegen | Jeder neue Datenpunkt aus dem Stream bekommt eine Variable |
 | Werte auswählen | Liste aller empfangenen Werte; Häkchen raus = Variable wird gelöscht und der Wert ignoriert. Neue Werte sind erst einmal sichtbar |
 | Erweitert → Variablen automatisch sortieren | Ordnet die Variablen nach Themen (Standard an) |

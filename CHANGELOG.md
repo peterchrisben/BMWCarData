@@ -2,6 +2,16 @@
 
 ## Version 1.0
 
+### Build 4 (05.10.2026)
+
+#### Neu
+- Einstellung „Namen und Werte auf Deutsch anzeigen“ (Standard an)
+- Deutsche Kurznamen für alle rund 290 Datenpunkte des BMW-Katalogs
+- Übersetzung aller bekannten Textwerte (234 Werte, z. B. NOCHARGING → „Lädt nicht“), Datum/Uhrzeit lesbar formatiert
+- Ja/Nein-Werte mit passenden Beschriftungen (Offen/Geschlossen, Eingesteckt/Nicht eingesteckt, Fährt/Steht, Ein/Aus …)
+- Einheiten verständlich (° statt degrees, °C, Monate, Wochen …)
+- Umschalten wirkt sofort auf vorhandene Variablen; vom Benutzer umbenannte Variablen behalten ihren Namen
+
 ### Build 3 (05.10.2026)
 
 #### Neu

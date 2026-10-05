@@ -41,6 +41,7 @@ class BMWCarData extends IPSModule
         $this->RegisterPropertyString('ClientID', '');
         $this->RegisterPropertyString('VIN', '');
         $this->RegisterPropertyBoolean('CreateVariables', true);
+        $this->RegisterPropertyBoolean('Translate', true);
         $this->RegisterPropertyBoolean('ShowValueTime', false);
         $this->RegisterPropertyBoolean('SortVariables', true);
         $this->RegisterPropertyString('ValueSelection', '[]');
@@ -55,6 +56,8 @@ class BMWCarData extends IPSModule
         $this->RegisterAttributeString('ContainerID', '');
         $this->RegisterAttributeString('ApiQuota', '');
         $this->RegisterAttributeString('Descriptors', '[]');
+        $this->RegisterAttributeString('AutoNames', '{}');
+        $this->RegisterAttributeString('Meta', '{}');
 
         $this->RegisterTimer('TokenRefresh', 0, 'BMWCD_RefreshTokens($_IPS[\'TARGET\']);');
         $this->RegisterTimer('LoginPoll', 0, 'BMWCD_PollLogin($_IPS[\'TARGET\']);');
@@ -89,6 +92,7 @@ class BMWCarData extends IPSModule
         ], 3);
         $this->UpdateApiVariable();
         $this->RemoveHiddenVariables();
+        $this->ApplyTranslation();
         $this->SortValueVariables();
 
         $parentID = $this->GetParentID();
@@ -763,7 +767,8 @@ class BMWCarData extends IPSModule
                 $this->CreateValueVariable($ident, $descriptor, $value, $unit);
                 $created = true;
             }
-            $this->WriteValue($ident, $value);
+            $this->RememberMeta($descriptor, $unit, $value);
+            $this->WriteValue($ident, $value, $descriptor);
             $count++;
 
             if ($showTime && isset($entry['timestamp'])) {
@@ -771,7 +776,9 @@ class BMWCarData extends IPSModule
                 if ($ts !== false) {
                     $tIdent = $ident . '_T';
                     if (!@$this->GetIDForIdent($tIdent)) {
-                        $this->RegisterVariableInteger($tIdent, BMWCarDataDescriptors::Name($descriptor) . ' (Zeitpunkt)', '~UnixTimestamp', 9000);
+                        $tName = BMWCarDataDescriptors::Name($descriptor, $this->ReadPropertyBoolean('Translate')) . ' (Zeitpunkt)';
+                        $this->RegisterVariableInteger($tIdent, $tName, '~UnixTimestamp', 9000);
+                        $this->RememberAutoName($tIdent, $tName);
                         $created = true;
                     }
                     if ($this->GetValue($tIdent) !== $ts) {
@@ -906,24 +913,125 @@ class BMWCarData extends IPSModule
 
     private function CreateValueVariable(string $ident, string $descriptor, $value, ?string $unit): void
     {
-        $name = BMWCarDataDescriptors::Name($descriptor);
+        $translate = $this->ReadPropertyBoolean('Translate');
+        $name = BMWCarDataDescriptors::Name($descriptor, $translate);
         $position = 9000;   // endgültige Position setzt SortValueVariables()
         if (is_bool($value)) {
-            $this->RegisterVariableBoolean($ident, $name, '~Switch', $position);
+            $this->RegisterVariableBoolean($ident, $name, $this->BoolPresentation($descriptor), $position);
         } elseif (is_int($value) || is_float($value) || (is_string($value) && is_numeric($value))) {
             $number = is_string($value) ? $value + 0 : $value;
-            $this->RegisterVariableFloat($ident, $name, [
-                'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
-                'SUFFIX'       => BMWCarDataDescriptors::Suffix($unit),
-                'DIGITS'       => BMWCarDataDescriptors::Digits($descriptor, $number)
-            ], $position);
+            $this->RegisterVariableFloat($ident, $name, $this->FloatPresentation($descriptor, $unit, $number), $position);
         } else {
             $this->RegisterVariableString($ident, $name, '', $position);
         }
+        $this->RememberAutoName($ident, $name);
         $this->SendDebug('Variable', 'neu: ' . $name . ' (' . $descriptor . ')', 0);
     }
 
-    private function WriteValue(string $ident, $value): void
+    private function BoolPresentation(string $descriptor)
+    {
+        return $this->ReadPropertyBoolean('Translate') ? BMWCarDataDescriptors::BoolPresentation($descriptor) : '~Switch';
+    }
+
+    private function FloatPresentation(string $descriptor, ?string $unit, $number): array
+    {
+        $suffix = $this->ReadPropertyBoolean('Translate')
+            ? BMWCarDataDescriptors::Suffix($unit)
+            : (($unit ?? '') !== '' ? ' ' . $unit : '');
+        return [
+            'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
+            'SUFFIX'       => $suffix,
+            'DIGITS'       => BMWCarDataDescriptors::Digits($descriptor, $number)
+        ];
+    }
+
+    /** Merkt sich Einheit und Rohwert (Text) je Datenpunkt, damit Übersetzung an/aus sofort wirkt */
+    private function RememberMeta(string $descriptor, ?string $unit, $value): void
+    {
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        $entry = $meta[$descriptor] ?? [];
+        $new = $entry;
+        if ($unit !== null && $unit !== '') {
+            $new['u'] = $unit;
+        }
+        if (is_string($value) && !is_numeric($value) && strlen($value) <= 200) {
+            $new['r'] = $value;
+        }
+        $new['n'] = is_int($value) ? 'i' : (is_float($value) ? 'f' : ($new['n'] ?? ''));
+        if ($new !== $entry) {
+            $meta[$descriptor] = $new;
+            $this->WriteAttributeString('Meta', json_encode($meta));
+        }
+    }
+
+    private function RememberAutoName(string $ident, string $name): void
+    {
+        $auto = json_decode($this->ReadAttributeString('AutoNames'), true) ?: [];
+        if (($auto[$ident] ?? null) !== $name) {
+            $auto[$ident] = $name;
+            $this->WriteAttributeString('AutoNames', json_encode($auto));
+        }
+    }
+
+    /**
+     * Wendet „Namen und Werte auf Deutsch“ auf alle vorhandenen Variablen an:
+     * Namen (nur wenn vom Benutzer nicht umbenannt), Ja/Nein-Beschriftungen, Einheiten und Textwerte.
+     */
+    private function ApplyTranslation(): void
+    {
+        $translate = $this->ReadPropertyBoolean('Translate');
+        $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        $auto = json_decode($this->ReadAttributeString('AutoNames'), true) ?: [];
+        foreach ($known as $descriptor) {
+            $ident = BMWCarDataDescriptors::Ident($descriptor);
+            $varID = @$this->GetIDForIdent($ident);
+            if (!$varID) {
+                continue;
+            }
+            // Name
+            $wanted = BMWCarDataDescriptors::Name($descriptor, $translate);
+            $current = IPS_GetName($varID);
+            $autoNames = array_filter([$auto[$ident] ?? null, BMWCarDataDescriptors::Name($descriptor, false), BMWCarDataDescriptors::Name($descriptor, true)]);
+            if ($current !== $wanted && in_array($current, $autoNames, true)) {
+                IPS_SetName($varID, $wanted);
+            }
+            if (in_array($current, $autoNames, true) || $current === $wanted) {
+                $this->RememberAutoName($ident, $wanted);
+            }
+            $timeID = @$this->GetIDForIdent($ident . '_T');
+            if ($timeID) {
+                $tCurrent = IPS_GetName($timeID);
+                $tWanted = $wanted . ' (Zeitpunkt)';
+                $tAuto = array_map(fn($n) => $n . ' (Zeitpunkt)', $autoNames);
+                if ($tCurrent !== $tWanted && (in_array($tCurrent, $tAuto, true) || $tCurrent === ($auto[$ident . '_T'] ?? null))) {
+                    IPS_SetName($timeID, $tWanted);
+                    $this->RememberAutoName($ident . '_T', $tWanted);
+                }
+            }
+            // Darstellung / Wert
+            $type = IPS_GetVariable($varID)['VariableType'];
+            $name = IPS_GetName($varID);
+            if ($type === VARIABLETYPE_BOOLEAN) {
+                $this->RegisterVariableBoolean($ident, $name, $this->BoolPresentation($descriptor), 9000);
+            } elseif ($type === VARIABLETYPE_FLOAT && in_array($meta[$descriptor]['n'] ?? '', ['i', 'f'], true)) {
+                // nur wenn Zahlentyp bekannt ist – sonst bleibt die Darstellung bis zum nächsten Wert unverändert
+                $sample = $meta[$descriptor]['n'] === 'i' ? 1 : 1.5;
+                $this->RegisterVariableFloat($ident, $name, $this->FloatPresentation($descriptor, $meta[$descriptor]['u'] ?? null, $sample), 9000);
+            } elseif ($type === VARIABLETYPE_STRING) {
+                $raw = $meta[$descriptor]['r'] ?? null;
+                if ($raw === null && isset(BMWCarDataDescriptors::VALUES[(string) $this->GetValue($ident)])) {
+                    $raw = (string) $this->GetValue($ident);   // Variable aus älterer Version mit Rohwert
+                    $this->RememberMeta($descriptor, null, $raw);
+                }
+                if ($raw !== null) {
+                    $this->WriteValue($ident, $raw, $descriptor);
+                }
+            }
+        }
+    }
+
+    private function WriteValue(string $ident, $value, string $descriptor = ''): void
     {
         $varID = $this->GetIDForIdent($ident);
         $type = IPS_GetVariable($varID)['VariableType'];
@@ -951,6 +1059,9 @@ class BMWCarData extends IPSModule
                     $new = $value ? 'true' : 'false';
                 } else {
                     $new = (string) $value;
+                    if ($this->ReadPropertyBoolean('Translate')) {
+                        $new = BMWCarDataDescriptors::TranslateValue($new);
+                    }
                 }
         }
         if ($this->GetValue($ident) !== $new) {
