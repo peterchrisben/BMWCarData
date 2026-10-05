@@ -1,0 +1,1063 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/../libs/BMWCarDataDescriptors.php';
+
+/**
+ * BMW CarData – Fahrzeugdaten live per BMW CarData Streaming (MQTT) in Symcon.
+ *
+ * Aufbau: Client Socket (TLS, customer.streaming-cardata.bmwgroup.com:9000) → diese Instanz.
+ * Das MQTT-Protokoll (3.1.1) ist hier im Modul umgesetzt, damit das Passwort (id_token),
+ * das BMW stündlich erneuert, ohne Umwege gesetzt werden kann.
+ *
+ * Autor: Christian Kurscheid (Symcon: Peter Chrisben) – Lizenz CC BY-NC-SA 4.0
+ */
+class BMWCarData extends IPSModule
+{
+    private const CLIENT_SOCKET  = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
+    private const TX_SOCKET     = '{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}';
+
+    private const URL_DEVICE    = 'https://customer.bmwgroup.com/gcdm/oauth/device/code';
+    private const URL_TOKEN     = 'https://customer.bmwgroup.com/gcdm/oauth/token';
+    private const URL_API       = 'https://api-cardata.bmwgroup.com';
+    private const SCOPE         = 'authenticate_user openid cardata:api:read cardata:streaming:read';
+    private const STREAM_HOST   = 'customer.streaming-cardata.bmwgroup.com';
+    private const STREAM_PORT   = 9000;
+
+    private const CONTAINER_NAME = 'Symcon BMWCarData';
+    private const API_DAY_LIMIT  = 50;
+
+    // Instanzstatus
+    private const ST_LOGIN_NEEDED   = 201;
+    private const ST_LOGIN_EXPIRED  = 202;
+    private const ST_STREAM_REFUSED = 203;
+    private const ST_LOGIN_PENDING  = 204;
+
+    public function Create()
+    {
+        parent::Create();
+
+        $this->RegisterPropertyString('ClientID', '');
+        $this->RegisterPropertyString('VIN', '');
+        $this->RegisterPropertyBoolean('CreateVariables', true);
+        $this->RegisterPropertyBoolean('ShowValueTime', false);
+        $this->RegisterPropertyInteger('KeepAlive', 60);
+
+        $this->RegisterAttributeString('AccessToken', '');
+        $this->RegisterAttributeString('RefreshToken', '');
+        $this->RegisterAttributeString('IdToken', '');
+        $this->RegisterAttributeString('GCID', '');
+        $this->RegisterAttributeInteger('TokenExpires', 0);
+        $this->RegisterAttributeString('DeviceLogin', '');
+        $this->RegisterAttributeString('ContainerID', '');
+        $this->RegisterAttributeString('ApiQuota', '');
+        $this->RegisterAttributeString('Descriptors', '[]');
+
+        $this->RegisterTimer('TokenRefresh', 0, 'BMWCD_RefreshTokens($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('LoginPoll', 0, 'BMWCD_PollLogin($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('KeepAlive', 0, 'BMWCD_KeepAlive($_IPS[\'TARGET\']);');
+
+        $this->RequireParent(self::CLIENT_SOCKET);
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+
+        foreach ($this->GetMessageList() as $senderID => $messages) {
+            foreach ($messages as $message) {
+                $this->UnregisterMessage($senderID, $message);
+            }
+        }
+        $this->RegisterMessage(0, IPS_KERNELSTARTED);
+        $this->RegisterMessage($this->InstanceID, FM_CONNECT);
+        $this->RegisterMessage($this->InstanceID, FM_DISCONNECT);
+
+        if (IPS_GetKernelRunlevel() !== KR_READY) {
+            return;
+        }
+
+        $this->RegisterVariableBoolean('StreamConnected', 'Stream verbunden', '~Switch', 1);
+        $this->RegisterVariableInteger('LastMessage', 'Letzte Daten', '~UnixTimestamp', 2);
+
+        $parentID = $this->GetParentID();
+        if ($parentID > 0) {
+            $this->RegisterMessage($parentID, IM_CHANGESTATUS);
+        }
+
+        $this->SetBuffer('Rx', '');
+        $this->SetMqttState(false);
+
+        if (trim($this->ReadPropertyString('ClientID')) === '') {
+            $this->StopAll();
+            $this->SetStatusIfChanged(104);
+            return;
+        }
+
+        if ($this->ReadAttributeString('RefreshToken') === '') {
+            $this->StopAll();
+            $this->SetStatusIfChanged($this->LoginPending() ? self::ST_LOGIN_PENDING : self::ST_LOGIN_NEEDED);
+            return;
+        }
+
+        $this->SetStatusIfChanged(102);
+        $this->ScheduleTokenRefresh();
+        $this->SetTimerInterval('KeepAlive', max(10, intdiv($this->ReadPropertyInteger('KeepAlive'), 2)) * 1000);
+
+        // Abgelaufenes Token zuerst erneuern, sonst Socket öffnen
+        if ($this->ReadAttributeInteger('TokenExpires') - 120 < time()) {
+            $this->RefreshTokens();
+            return;
+        }
+        $this->ConfigureSocket(true);
+        if ($this->ParentActive()) {
+            $this->MqttConnect();
+        }
+    }
+
+    public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
+    {
+        switch ($Message) {
+            case IPS_KERNELSTARTED:
+            case FM_CONNECT:
+            case FM_DISCONNECT:
+                $this->ApplyChanges();
+                break;
+            case IM_CHANGESTATUS:
+                if ($SenderID === $this->GetParentID()) {
+                    if ((int) $Data[0] === 102) {
+                        $this->SendDebug('Socket', 'Verbindung offen → MQTT-Anmeldung', 0);
+                        $this->SetBuffer('Rx', '');
+                        $this->MqttConnect();
+                    } else {
+                        $this->SendDebug('Socket', 'Verbindung getrennt (Status ' . $Data[0] . ')', 0);
+                        $this->SetMqttState(false);
+                    }
+                }
+                break;
+        }
+    }
+
+    public function GetConfigurationForParent(): string
+    {
+        $open = $this->ReadAttributeString('RefreshToken') !== '' && trim($this->ReadPropertyString('ClientID')) !== '';
+        $config = ['Host' => self::STREAM_HOST, 'Port' => self::STREAM_PORT, 'Open' => $open];
+        $parentID = $this->GetParentID();
+        if ($parentID > 0) {
+            $current = json_decode(IPS_GetConfiguration($parentID), true) ?: [];
+            foreach ($this->SslKeys($current) as $key) {
+                $config[$key] = true;
+            }
+        }
+        return json_encode($config);
+    }
+
+    public function GetConfigurationForm()
+    {
+        $form = json_decode((string) file_get_contents(__DIR__ . '/form.json'), true);
+
+        $login = $this->GetPendingLogin();
+        $loggedIn = $this->ReadAttributeString('RefreshToken') !== '';
+        foreach ($form['actions'] as &$item) {
+            $name = $item['name'] ?? '';
+            if ($name === 'LoginState') {
+                $item['caption'] = $this->LoginStateText();
+            } elseif ($name === 'LoginHint') {
+                $item['visible'] = $login !== null;
+                if ($login !== null) {
+                    $item['caption'] = $this->LoginHintText($login);
+                }
+            } elseif ($name === 'LoginLink') {
+                $item['visible'] = $login !== null;
+                $item['value'] = $login['link'] ?? '';
+            } elseif ($name === 'LoginButton') {
+                $item['caption'] = $loggedIn ? 'Erneut bei BMW anmelden' : 'Bei BMW anmelden';
+            }
+        }
+        unset($item);
+        return json_encode($form);
+    }
+
+    public function RequestAction($Ident, $Value)
+    {
+        throw new Exception('Ungültiger Ident: ' . $Ident);
+    }
+
+    // ================================================================ Anmeldung (Device Code Flow)
+
+    /** Startet die Anmeldung: holt einen Code, den man im Browser bei BMW bestätigt. */
+    public function StartLogin(): bool
+    {
+        $clientID = trim($this->ReadPropertyString('ClientID'));
+        if ($clientID === '') {
+            $this->UpdateFormField('LoginHint', 'visible', true);
+            $this->UpdateFormField('LoginHint', 'caption', 'Bitte zuerst die Client ID eintragen und „Änderungen übernehmen“ klicken.');
+            return false;
+        }
+
+        $verifier = rtrim(strtr(base64_encode(random_bytes(64)), '+/', '-_'), '=');
+        $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+
+        [$code, $body] = $this->HttpRequest('POST', self::URL_DEVICE, [
+            'Accept: application/json',
+            'Content-Type: application/x-www-form-urlencoded'
+        ], http_build_query([
+            'client_id'             => $clientID,
+            'response_type'         => 'device_code',
+            'scope'                 => self::SCOPE,
+            'code_challenge'        => $challenge,
+            'code_challenge_method' => 'S256'
+        ]));
+        $data = json_decode($body, true);
+        if ($code !== 200 || !is_array($data) || !isset($data['device_code'], $data['user_code'])) {
+            $text = 'Anmeldung konnte nicht gestartet werden (HTTP ' . $code . '). ' . $this->ErrorText($data)
+                . ' Ist der CarData Client im BMW-Portal aktiv und die Client ID richtig?';
+            $this->LogMessage($text, KL_WARNING);
+            $this->UpdateFormField('LoginHint', 'visible', true);
+            $this->UpdateFormField('LoginHint', 'caption', $text);
+            return false;
+        }
+
+        $uri = (string) ($data['verification_uri_complete'] ?? '');
+        if ($uri === '') {
+            $base = (string) ($data['verification_uri'] ?? 'https://customer.bmwgroup.com/oneid/link');
+            $uri = $base . (strpos($base, '?') === false ? '?' : '&') . 'user_code=' . rawurlencode((string) $data['user_code']);
+        }
+        $login = [
+            'device_code' => (string) $data['device_code'],
+            'user_code'   => (string) $data['user_code'],
+            'link'        => $uri,
+            'verifier'    => $verifier,
+            'interval'    => max(5, (int) ($data['interval'] ?? 5)),
+            'expires'     => time() + (int) ($data['expires_in'] ?? 300)
+        ];
+        $this->WriteAttributeString('DeviceLogin', json_encode($login));
+        $this->SetTimerInterval('LoginPoll', $login['interval'] * 1000);
+        $this->SetStatusIfChanged(self::ST_LOGIN_PENDING);
+
+        $this->UpdateFormField('LoginHint', 'visible', true);
+        $this->UpdateFormField('LoginHint', 'caption', $this->LoginHintText($login));
+        $this->UpdateFormField('LoginLink', 'visible', true);
+        $this->UpdateFormField('LoginLink', 'value', $uri);
+        $this->SendDebug('Login', 'Code ' . $login['user_code'] . ' – Link ' . $uri, 0);
+        return true;
+    }
+
+    /** Wird per Timer aufgerufen, bis die Anmeldung im Browser bestätigt wurde. */
+    public function PollLogin(): bool
+    {
+        $login = $this->GetPendingLogin();
+        if ($login === null) {
+            $this->SetTimerInterval('LoginPoll', 0);
+            if ($this->ReadAttributeString('RefreshToken') === '') {
+                $this->SetStatusIfChanged(self::ST_LOGIN_NEEDED);
+            }
+            return false;
+        }
+
+        [$code, $body] = $this->HttpRequest('POST', self::URL_TOKEN, [
+            'Accept: application/json',
+            'Content-Type: application/x-www-form-urlencoded'
+        ], http_build_query([
+            'client_id'     => trim($this->ReadPropertyString('ClientID')),
+            'device_code'   => $login['device_code'],
+            'grant_type'    => 'urn:ietf:params:oauth:grant-type:device_code',
+            'code_verifier' => $login['verifier']
+        ]));
+        $data = json_decode($body, true);
+
+        if ($code === 200 && is_array($data) && isset($data['refresh_token'])) {
+            $this->SetTimerInterval('LoginPoll', 0);
+            $this->WriteAttributeString('DeviceLogin', '');
+            $this->StoreTokens($data);
+            $this->LogMessage('Anmeldung bei BMW CarData erfolgreich.', KL_MESSAGE);
+            $this->UpdateFormField('LoginHint', 'visible', false);
+            $this->UpdateFormField('LoginLink', 'visible', false);
+            $this->UpdateFormField('LoginState', 'caption', $this->LoginStateText());
+
+            if (trim($this->ReadPropertyString('VIN')) === '') {
+                $this->DetectVIN();          // setzt die VIN und ruft ApplyChanges auf
+            } else {
+                $this->ApplyChanges();
+            }
+            return true;
+        }
+
+        $error = is_array($data) ? (string) ($data['error'] ?? '') : '';
+        switch ($error) {
+            case 'authorization_pending':
+                return false;
+            case 'slow_down':
+                $login['interval'] += 5;
+                $this->WriteAttributeString('DeviceLogin', json_encode($login));
+                $this->SetTimerInterval('LoginPoll', $login['interval'] * 1000);
+                return false;
+            default:
+                $this->SetTimerInterval('LoginPoll', 0);
+                $this->WriteAttributeString('DeviceLogin', '');
+                $text = 'Anmeldung fehlgeschlagen: ' . $this->ErrorText($data) . ' Bitte erneut auf „Bei BMW anmelden“ klicken.';
+                $this->LogMessage($text, KL_WARNING);
+                $this->UpdateFormField('LoginHint', 'caption', $text);
+                $this->SetStatusIfChanged($this->ReadAttributeString('RefreshToken') === '' ? self::ST_LOGIN_NEEDED : 102);
+                return false;
+        }
+    }
+
+    /** Erneuert die Tokens (läuft automatisch alle 45 Minuten). */
+    public function RefreshTokens(): bool
+    {
+        $refresh = $this->ReadAttributeString('RefreshToken');
+        if ($refresh === '') {
+            return false;
+        }
+        $key = 'BMWCD_' . $this->InstanceID . '_Token';
+        if (!IPS_SemaphoreEnter($key, 10000)) {
+            return false;
+        }
+        try {
+            [$code, $body] = $this->HttpRequest('POST', self::URL_TOKEN, [
+                'Accept: application/json',
+                'Content-Type: application/x-www-form-urlencoded'
+            ], http_build_query([
+                'client_id'     => trim($this->ReadPropertyString('ClientID')),
+                'grant_type'    => 'refresh_token',
+                'refresh_token' => $refresh
+            ]));
+            $data = json_decode($body, true);
+
+            if ($code === 200 && is_array($data) && isset($data['access_token'])) {
+                $this->StoreTokens($data);
+                $this->SendDebug('Token', 'erneuert, gültig bis ' . date('H:i:s', $this->ReadAttributeInteger('TokenExpires')), 0);
+                $this->SetStatusIfChanged(102);
+                $this->ScheduleTokenRefresh();
+                // Neues Passwort → Stream neu verbinden
+                $this->Reconnect();
+                return true;
+            }
+
+            if ($code >= 400 && $code < 500) {
+                // Refresh Token ungültig → neu anmelden
+                $this->LogMessage('Token-Erneuerung abgelehnt (' . $this->ErrorText($data) . '). Bitte in der Instanz neu bei BMW anmelden.', KL_ERROR);
+                $this->WriteAttributeString('RefreshToken', '');
+                $this->StopAll();
+                $this->SetStatusIfChanged(self::ST_LOGIN_EXPIRED);
+                return false;
+            }
+
+            // Netzwerk/Serverfehler → in 2 Minuten erneut
+            $this->SendDebug('Token', 'Fehler HTTP ' . $code . ', neuer Versuch in 2 Minuten', 0);
+            $this->SetTimerInterval('TokenRefresh', 120 * 1000);
+            return false;
+        } finally {
+            IPS_SemaphoreLeave($key);
+        }
+    }
+
+    /** Meldet ab und löscht alle gespeicherten Tokens. */
+    public function Logout(): bool
+    {
+        $this->MqttDisconnect();
+        foreach (['AccessToken', 'RefreshToken', 'IdToken', 'GCID', 'DeviceLogin', 'ContainerID'] as $attr) {
+            $this->WriteAttributeString($attr, '');
+        }
+        $this->WriteAttributeInteger('TokenExpires', 0);
+        $this->ApplyChanges();
+        $this->UpdateFormField('LoginState', 'caption', $this->LoginStateText());
+        return true;
+    }
+
+    // ================================================================ Stream (MQTT 3.1.1)
+
+    /** Stream-Verbindung neu aufbauen (z. B. nach Token-Erneuerung). */
+    public function Reconnect(): bool
+    {
+        if ($this->ReadAttributeString('IdToken') === '') {
+            return false;
+        }
+        $this->MqttDisconnect();
+        $this->ConfigureSocket(false);
+        $this->ConfigureSocket(true);
+        // Ist der Socket schon offen (kein Statuswechsel), selbst anmelden
+        if ($this->ParentActive() && !$this->MqttConnected()) {
+            $this->MqttConnect();
+        }
+        return true;
+    }
+
+    /** Hält die Verbindung (PINGREQ) und überwacht sie. Läuft per Timer. */
+    public function KeepAlive(): bool
+    {
+        if ($this->ReadAttributeString('RefreshToken') === '') {
+            return false;
+        }
+        if ($this->ReadAttributeInteger('TokenExpires') - 60 < time()) {
+            return $this->RefreshTokens();
+        }
+        if (!$this->ParentActive()) {
+            $this->ConfigureSocket(true);
+            return false;
+        }
+        $keepAlive = $this->ReadPropertyInteger('KeepAlive');
+        $lastRx = (int) $this->GetBuffer('LastRx');
+
+        if (!$this->MqttConnected()) {
+            // Anmeldung hängt → erneut versuchen
+            if (time() - (int) $this->GetBuffer('ConnectSent') > 20) {
+                $this->MqttConnect();
+            }
+            return false;
+        }
+        if ($lastRx > 0 && time() - $lastRx > (int) ($keepAlive * 1.5)) {
+            $this->SendDebug('MQTT', 'Keine Antwort vom Server → neu verbinden', 0);
+            return $this->Reconnect();
+        }
+        $this->SendPacket("\xC0\x00");   // PINGREQ
+        return true;
+    }
+
+    public function ReceiveData($JSONString)
+    {
+        $data = json_decode($JSONString, true);
+        $chunk = mb_convert_encoding((string) ($data['Buffer'] ?? ''), 'ISO-8859-1', 'UTF-8');
+        if ($chunk === '') {
+            return '';
+        }
+        $key = 'BMWCD_' . $this->InstanceID . '_Rx';
+        if (!IPS_SemaphoreEnter($key, 5000)) {
+            return '';
+        }
+        try {
+            $buffer = $this->GetBuffer('Rx') . $chunk;
+            $packets = [];
+            while (($packet = $this->TakePacket($buffer)) !== null) {
+                $packets[] = $packet;
+            }
+            $this->SetBuffer('Rx', $buffer);
+        } finally {
+            IPS_SemaphoreLeave($key);
+        }
+        $this->SetBuffer('LastRx', (string) time());
+        foreach ($packets as $packet) {
+            $this->HandlePacket($packet[0], $packet[1]);
+        }
+        return '';
+    }
+
+    // ================================================================ REST-API (begrenzt auf 50 Abrufe/Tag)
+
+    /** Ruft die aktuellen Werte einmalig über die CarData-API ab (zählt gegen 50 Abrufe/Tag). */
+    public function FetchCurrentValues(): bool
+    {
+        $vin = trim($this->ReadPropertyString('VIN'));
+        if ($vin === '' || !$this->EnsureAccessToken()) {
+            $this->UpdateFormField('ApiResult', 'caption', 'Abruf nicht möglich: nicht angemeldet oder keine VIN.');
+            return false;
+        }
+        $containerID = $this->EnsureContainer();
+        if ($containerID === '') {
+            $this->UpdateFormField('ApiResult', 'caption', 'Abruf nicht möglich: Daten-Container konnte nicht angelegt werden (siehe Debug).');
+            return false;
+        }
+        [$code, $data] = $this->ApiRequest('GET', '/customers/vehicles/' . rawurlencode($vin) . '/telematicData?containerId=' . rawurlencode($containerID));
+        if ($code === 404 || ($code === 400 && strpos(json_encode($data), 'CU-105') !== false)) {
+            $this->WriteAttributeString('ContainerID', '');   // Container ungültig → beim nächsten Mal neu anlegen
+        }
+        if ($code !== 200 || !is_array($data)) {
+            $this->UpdateFormField('ApiResult', 'caption', 'Abruf fehlgeschlagen (HTTP ' . $code . '). ' . $this->ErrorText($data));
+            return false;
+        }
+        $values = $data['telematicData'] ?? ($data['data'] ?? []);
+        $count = is_array($values) ? $this->ProcessValues($values) : 0;
+        $this->UpdateFormField('ApiResult', 'caption', $count . ' Werte abgerufen. Heute noch ' . $this->ApiCallsLeft() . ' API-Abrufe frei.');
+        return true;
+    }
+
+    /** Liest die Fahrzeuge des Kontos und trägt die erste VIN ein (1 API-Abruf). */
+    public function DetectVIN(): bool
+    {
+        if (!$this->EnsureAccessToken()) {
+            return false;
+        }
+        [$code, $data] = $this->ApiRequest('GET', '/customers/vehicles/mappings');
+        if ($code !== 200 || !is_array($data)) {
+            $this->SendDebug('VIN', 'Fahrzeugliste nicht abrufbar (HTTP ' . $code . ')', 0);
+            $this->ApplyChanges();
+            return false;
+        }
+        $list = isset($data['mappings']) ? $data['mappings'] : (isset($data['vehicles']) ? $data['vehicles'] : $data);
+        $vins = [];
+        foreach ((array) $list as $entry) {
+            if (is_array($entry) && isset($entry['vin'])) {
+                $type = strtoupper((string) ($entry['mappingType'] ?? 'PRIMARY'));
+                if ($type === 'PRIMARY') {
+                    $vins[] = (string) $entry['vin'];
+                }
+            }
+        }
+        $this->SendDebug('VIN', 'Gefunden: ' . implode(', ', $vins), 0);
+        if (count($vins) === 0) {
+            $this->ApplyChanges();
+            return false;
+        }
+        IPS_SetProperty($this->InstanceID, 'VIN', $vins[0]);
+        IPS_ApplyChanges($this->InstanceID);
+        return true;
+    }
+
+    // ================================================================ intern: MQTT
+
+    private function MqttConnect(): void
+    {
+        $gcid = $this->ReadAttributeString('GCID');
+        $password = $this->ReadAttributeString('IdToken');
+        if ($gcid === '' || $password === '') {
+            $this->SendDebug('MQTT', 'Keine Zugangsdaten – bitte anmelden', 0);
+            return;
+        }
+        $keepAlive = $this->ReadPropertyInteger('KeepAlive');
+        $variable = $this->Str('MQTT') . "\x04" . "\xC2" . pack('n', $keepAlive);   // Level 4, User+Passwort+CleanSession
+        $payload = $this->Str($gcid) . $this->Str($gcid) . $this->Str($password);
+        $this->SetBuffer('ConnectSent', (string) time());
+        $this->SendDebug('MQTT', 'CONNECT als ' . $gcid, 0);
+        $this->SendPacket("\x10" . $this->RemainingLength(strlen($variable . $payload)) . $variable . $payload);
+    }
+
+    private function MqttDisconnect(): void
+    {
+        if ($this->MqttConnected() && $this->ParentActive()) {
+            $this->SendPacket("\xE0\x00");
+        }
+        $this->SetMqttState(false);
+    }
+
+    private function MqttSubscribe(): void
+    {
+        $gcid = $this->ReadAttributeString('GCID');
+        $vin = trim($this->ReadPropertyString('VIN'));
+        $topic = $gcid . '/' . ($vin !== '' ? $vin : '+');
+        $payload = pack('n', 1) . $this->Str($topic) . "\x01";
+        $this->SendDebug('MQTT', 'SUBSCRIBE ' . $topic, 0);
+        $this->SendPacket("\x82" . $this->RemainingLength(strlen($payload)) . $payload);
+    }
+
+    private function HandlePacket(int $header, string $body): void
+    {
+        $type = $header >> 4;
+        switch ($type) {
+            case 2: // CONNACK
+                $rc = strlen($body) >= 2 ? ord($body[1]) : 255;
+                if ($rc === 0) {
+                    $this->SendDebug('MQTT', 'Verbunden', 0);
+                    $this->SetMqttState(true);
+                    $this->SetBuffer('AuthFails', '0');
+                    $this->SetStatusIfChanged(102);
+                    $this->MqttSubscribe();
+                } else {
+                    $this->SetMqttState(false);
+                    $fails = (int) $this->GetBuffer('AuthFails') + 1;
+                    $this->SetBuffer('AuthFails', (string) $fails);
+                    $this->SendDebug('MQTT', 'Verbindung abgelehnt, Code ' . $rc, 0);
+                    if (($rc === 4 || $rc === 5) && $fails <= 1) {
+                        $this->RefreshTokens();   // Passwort abgelaufen? Einmal erneuern
+                    } else {
+                        $this->LogMessage('BMW CarData Stream lehnt die Verbindung ab (Code ' . $rc . '). Ist „CarData Streaming“ im BMW-Portal aktiviert?', KL_WARNING);
+                        $this->SetStatusIfChanged(self::ST_STREAM_REFUSED);
+                    }
+                }
+                break;
+            case 3: // PUBLISH
+                $qos = ($header >> 1) & 0x03;
+                if (strlen($body) < 2) {
+                    return;
+                }
+                $len = unpack('n', substr($body, 0, 2))[1];
+                $topic = substr($body, 2, $len);
+                $pos = 2 + $len;
+                if ($qos > 0) {
+                    $packetID = substr($body, $pos, 2);
+                    $pos += 2;
+                    $this->SendPacket("\x40\x02" . $packetID);   // PUBACK
+                }
+                $this->HandleMessage($topic, substr($body, $pos));
+                break;
+            case 9: // SUBACK
+                $granted = strlen($body) >= 3 ? ord($body[2]) : 0x80;
+                $this->SendDebug('MQTT', $granted === 0x80 ? 'Abonnement abgelehnt – stimmt die VIN?' : 'Abonniert', 0);
+                break;
+            case 13: // PINGRESP
+                break;
+            default:
+                $this->SendDebug('MQTT', 'Paket Typ ' . $type . ' ignoriert', 0);
+        }
+    }
+
+    private function HandleMessage(string $topic, string $payload): void
+    {
+        $this->SendDebug('Daten ' . $topic, $payload, 0);
+        $data = json_decode($payload, true);
+        if (!is_array($data)) {
+            return;
+        }
+        $vin = (string) ($data['vin'] ?? substr($topic, (int) strrpos($topic, '/') + 1));
+        $ownVin = trim($this->ReadPropertyString('VIN'));
+        if ($ownVin !== '' && $vin !== '' && strcasecmp($vin, $ownVin) !== 0) {
+            return;
+        }
+        $values = $data['data'] ?? [];
+        if (is_array($values)) {
+            $this->ProcessValues($values);
+        }
+    }
+
+    /** Zerlegt den Puffer in vollständige MQTT-Pakete: [Header-Byte, Inhalt] */
+    private function TakePacket(string &$buffer): ?array
+    {
+        $len = strlen($buffer);
+        if ($len < 2) {
+            return null;
+        }
+        $multiplier = 1;
+        $remaining = 0;
+        $i = 1;
+        do {
+            if ($i >= $len) {
+                return null;   // Längenangabe noch unvollständig
+            }
+            $byte = ord($buffer[$i]);
+            $remaining += ($byte & 0x7F) * $multiplier;
+            $multiplier *= 128;
+            $i++;
+            if ($i > 5) {
+                $this->SendDebug('MQTT', 'Ungültige Paketlänge – Puffer verworfen', 0);
+                $buffer = '';
+                return null;
+            }
+        } while (($byte & 0x80) !== 0);
+
+        if ($len < $i + $remaining) {
+            return null;       // Paket noch nicht vollständig
+        }
+        $packet = [ord($buffer[0]), substr($buffer, $i, $remaining)];
+        $buffer = (string) substr($buffer, $i + $remaining);
+        return $packet;
+    }
+
+    private function SendPacket(string $binary): void
+    {
+        if (!$this->ParentActive()) {
+            return;
+        }
+        try {
+            $this->SendDataToParent(json_encode([
+                'DataID' => self::TX_SOCKET,
+                'Buffer' => mb_convert_encoding($binary, 'UTF-8', 'ISO-8859-1')
+            ]));
+        } catch (Throwable $e) {
+            $this->SendDebug('Socket', 'Senden fehlgeschlagen: ' . $e->getMessage(), 0);
+        }
+    }
+
+    private function Str(string $s): string
+    {
+        return pack('n', strlen($s)) . $s;
+    }
+
+    private function RemainingLength(int $length): string
+    {
+        $out = '';
+        do {
+            $byte = $length % 128;
+            $length = intdiv($length, 128);
+            if ($length > 0) {
+                $byte |= 0x80;
+            }
+            $out .= chr($byte);
+        } while ($length > 0);
+        return $out;
+    }
+
+    private function SetMqttState(bool $connected): void
+    {
+        $this->SetBuffer('MqttConnected', $connected ? '1' : '0');
+        if (@$this->GetIDForIdent('StreamConnected') && $this->GetValue('StreamConnected') !== $connected) {
+            $this->SetValue('StreamConnected', $connected);
+        }
+    }
+
+    private function MqttConnected(): bool
+    {
+        return $this->GetBuffer('MqttConnected') === '1';
+    }
+
+    // ================================================================ intern: Werte → Variablen
+
+    /** Verarbeitet {Schlüssel: {value, unit, timestamp}} und gibt die Anzahl verarbeiteter Werte zurück. */
+    private function ProcessValues(array $values): int
+    {
+        $create = $this->ReadPropertyBoolean('CreateVariables');
+        $showTime = $this->ReadPropertyBoolean('ShowValueTime');
+        $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
+        $knownChanged = false;
+        $count = 0;
+
+        foreach ($values as $descriptor => $entry) {
+            $descriptor = (string) $descriptor;
+            if (!is_array($entry) || !array_key_exists('value', $entry)) {
+                continue;
+            }
+            $value = $entry['value'];
+            if ($value === null) {
+                continue;
+            }
+            $unit = isset($entry['unit']) ? (string) $entry['unit'] : null;
+            $ident = BMWCarDataDescriptors::Ident($descriptor);
+
+            if (!in_array($descriptor, $known, true)) {
+                $known[] = $descriptor;
+                $knownChanged = true;
+            }
+
+            $varID = @$this->GetIDForIdent($ident);
+            if (!$varID) {
+                if (!$create) {
+                    continue;
+                }
+                $this->CreateValueVariable($ident, $descriptor, $value, $unit, count($known));
+            }
+            $this->WriteValue($ident, $value);
+            $count++;
+
+            if ($showTime && isset($entry['timestamp'])) {
+                $ts = strtotime((string) $entry['timestamp']);
+                if ($ts !== false) {
+                    $tIdent = $ident . '_T';
+                    if (!@$this->GetIDForIdent($tIdent)) {
+                        $this->RegisterVariableInteger($tIdent, BMWCarDataDescriptors::Name($descriptor) . ' (Zeitpunkt)', '~UnixTimestamp', 1000 + count($known));
+                    }
+                    if ($this->GetValue($tIdent) !== $ts) {
+                        $this->SetValue($tIdent, $ts);
+                    }
+                }
+            }
+        }
+
+        if ($knownChanged) {
+            $this->WriteAttributeString('Descriptors', json_encode($known));
+        }
+        if ($count > 0) {
+            $this->SetValue('LastMessage', time());
+        }
+        return $count;
+    }
+
+    private function CreateValueVariable(string $ident, string $descriptor, $value, ?string $unit, int $position): void
+    {
+        $name = BMWCarDataDescriptors::Name($descriptor);
+        $position += 10;
+        if (is_bool($value)) {
+            $this->RegisterVariableBoolean($ident, $name, '~Switch', $position);
+        } elseif (is_int($value) || is_float($value) || (is_string($value) && is_numeric($value))) {
+            $number = is_string($value) ? $value + 0 : $value;
+            $this->RegisterVariableFloat($ident, $name, [
+                'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
+                'SUFFIX'       => BMWCarDataDescriptors::Suffix($unit),
+                'DIGITS'       => BMWCarDataDescriptors::Digits($descriptor, $number)
+            ], $position);
+        } else {
+            $this->RegisterVariableString($ident, $name, '', $position);
+        }
+        $this->SendDebug('Variable', 'neu: ' . $name . ' (' . $descriptor . ')', 0);
+    }
+
+    private function WriteValue(string $ident, $value): void
+    {
+        $varID = $this->GetIDForIdent($ident);
+        $type = IPS_GetVariable($varID)['VariableType'];
+        switch ($type) {
+            case VARIABLETYPE_BOOLEAN:
+                if (is_string($value)) {
+                    $value = in_array(strtolower($value), ['true', '1', 'on', 'yes'], true);
+                }
+                $new = (bool) $value;
+                break;
+            case VARIABLETYPE_INTEGER:
+                $new = (int) $value;
+                break;
+            case VARIABLETYPE_FLOAT:
+                if (!is_numeric($value) && !is_bool($value)) {
+                    $this->SendDebug('Variable', $ident . ': Wert passt nicht zum Typ (' . json_encode($value) . ')', 0);
+                    return;
+                }
+                $new = (float) $value;
+                break;
+            default:
+                if (is_array($value)) {
+                    $new = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                } elseif (is_bool($value)) {
+                    $new = $value ? 'true' : 'false';
+                } else {
+                    $new = (string) $value;
+                }
+        }
+        if ($this->GetValue($ident) !== $new) {
+            $this->SetValue($ident, $new);
+        }
+    }
+
+    // ================================================================ intern: Tokens & API
+
+    private function StoreTokens(array $data): void
+    {
+        $this->WriteAttributeString('AccessToken', (string) ($data['access_token'] ?? ''));
+        if (!empty($data['refresh_token'])) {
+            $this->WriteAttributeString('RefreshToken', (string) $data['refresh_token']);
+        }
+        if (!empty($data['id_token'])) {
+            $this->WriteAttributeString('IdToken', (string) $data['id_token']);
+        }
+        $gcid = (string) ($data['gcid'] ?? '');
+        if ($gcid === '' && !empty($data['id_token'])) {
+            $gcid = $this->GcidFromIdToken((string) $data['id_token']);
+        }
+        if ($gcid !== '') {
+            $this->WriteAttributeString('GCID', $gcid);
+        }
+        $this->WriteAttributeInteger('TokenExpires', time() + (int) ($data['expires_in'] ?? 3600));
+    }
+
+    /** Falls BMW die GCID nicht separat liefert: aus dem id_token (JWT, Feld „sub“) lesen */
+    private function GcidFromIdToken(string $jwt): string
+    {
+        $parts = explode('.', $jwt);
+        if (count($parts) < 2) {
+            return '';
+        }
+        $claims = json_decode((string) base64_decode(strtr($parts[1], '-_', '+/')), true);
+        return is_array($claims) ? (string) ($claims['gcid'] ?? ($claims['sub'] ?? '')) : '';
+    }
+
+    private function ScheduleTokenRefresh(): void
+    {
+        // 45 Minuten nach Ausstellung bzw. 5 Minuten vor Ablauf – je nachdem, was früher ist
+        $due = min($this->ReadAttributeInteger('TokenExpires') - 300, time() + 45 * 60);
+        $this->SetTimerInterval('TokenRefresh', max(30, $due - time()) * 1000);
+    }
+
+    private function EnsureAccessToken(): bool
+    {
+        if ($this->ReadAttributeString('RefreshToken') === '') {
+            return false;
+        }
+        if ($this->ReadAttributeInteger('TokenExpires') - 60 < time()) {
+            return $this->RefreshTokens();
+        }
+        return $this->ReadAttributeString('AccessToken') !== '';
+    }
+
+    private function EnsureContainer(): string
+    {
+        $id = $this->ReadAttributeString('ContainerID');
+        if ($id !== '') {
+            return $id;
+        }
+        // Vorhandenen Container dieses Moduls suchen
+        [$code, $data] = $this->ApiRequest('GET', '/customers/containers');
+        if ($code === 200 && is_array($data)) {
+            $list = $data['containers'] ?? $data;
+            foreach ((array) $list as $c) {
+                if (is_array($c) && ($c['name'] ?? '') === self::CONTAINER_NAME && ($c['state'] ?? 'ACTIVE') === 'ACTIVE' && !empty($c['containerId'])) {
+                    $this->WriteAttributeString('ContainerID', (string) $c['containerId']);
+                    return (string) $c['containerId'];
+                }
+            }
+        }
+        [$code, $data] = $this->ApiRequest('POST', '/customers/containers', [
+            'name'                 => self::CONTAINER_NAME,
+            'purpose'              => 'Symcon',
+            'technicalDescriptors' => BMWCarDataDescriptors::CONTAINER_DESCRIPTORS
+        ]);
+        $id = is_array($data) ? (string) ($data['containerId'] ?? '') : '';
+        if ($id !== '') {
+            $this->WriteAttributeString('ContainerID', $id);
+        }
+        return $id;
+    }
+
+    /** API-Aufruf mit Tageslimit. Rückgabe [HTTP-Code, JSON-Array|null] */
+    private function ApiRequest(string $method, string $path, ?array $json = null): array
+    {
+        if ($this->ApiCallsLeft() <= 0) {
+            $this->SendDebug('API', 'Tageslimit erreicht – kein Abruf', 0);
+            return [429, ['error' => 'Tageslimit von ' . self::API_DAY_LIMIT . ' Abrufen erreicht']];
+        }
+        $this->CountApiCall();
+        $headers = [
+            'Authorization: Bearer ' . $this->ReadAttributeString('AccessToken'),
+            'x-version: v1',
+            'Accept: application/json'
+        ];
+        $body = null;
+        if ($json !== null) {
+            $headers[] = 'Content-Type: application/json';
+            $body = json_encode($json);
+        }
+        [$code, $raw] = $this->HttpRequest($method, self::URL_API . $path, $headers, $body);
+        return [$code, json_decode($raw, true)];
+    }
+
+    private function ApiCallsLeft(): int
+    {
+        $quota = json_decode($this->ReadAttributeString('ApiQuota'), true);
+        if (!is_array($quota) || ($quota['day'] ?? '') !== date('Y-m-d')) {
+            return self::API_DAY_LIMIT;
+        }
+        return max(0, self::API_DAY_LIMIT - (int) $quota['count']);
+    }
+
+    private function CountApiCall(): void
+    {
+        $quota = json_decode($this->ReadAttributeString('ApiQuota'), true);
+        if (!is_array($quota) || ($quota['day'] ?? '') !== date('Y-m-d')) {
+            $quota = ['day' => date('Y-m-d'), 'count' => 0];
+        }
+        $quota['count']++;
+        $this->WriteAttributeString('ApiQuota', json_encode($quota));
+    }
+
+    /** HTTP-Aufruf. Rückgabe [HTTP-Code, Antworttext] – protected, damit Tests ihn ersetzen können. */
+    protected function HttpRequest(string $method, string $url, array $headers, ?string $body): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST  => $method,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT        => 20
+        ]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        }
+        $response = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $error = curl_error($ch);
+        curl_close($ch);
+        $this->SendDebug('HTTP ' . $method . ' ' . $code, preg_replace('/\?.*$/', '', $url) . ($error !== '' ? ' – ' . $error : ''), 0);
+        if ($response === false) {
+            return [0, ''];
+        }
+        if ($code >= 400) {
+            $this->SendDebug('HTTP Antwort', (string) $response, 0);
+        }
+        return [$code, (string) $response];
+    }
+
+    // ================================================================ intern: Socket & Hilfen
+
+    private function GetParentID(): int
+    {
+        return (int) (IPS_GetInstance($this->InstanceID)['ConnectionID'] ?? 0);
+    }
+
+    private function ParentActive(): bool
+    {
+        $parentID = $this->GetParentID();
+        return $parentID > 0 && IPS_GetInstance($parentID)['InstanceStatus'] === 102;
+    }
+
+    /** Client Socket auf BMW einstellen und öffnen/schließen. */
+    private function ConfigureSocket(bool $open): void
+    {
+        $parentID = $this->GetParentID();
+        if ($parentID <= 0) {
+            return;
+        }
+        $config = json_decode(IPS_GetConfiguration($parentID), true) ?: [];
+        $wanted = ['Host' => self::STREAM_HOST, 'Port' => self::STREAM_PORT, 'Open' => $open];
+        foreach ($this->SslKeys($config) as $key) {
+            $wanted[$key] = true;
+        }
+        $changed = false;
+        foreach ($wanted as $key => $value) {
+            if (array_key_exists($key, $config) && $config[$key] !== $value) {
+                IPS_SetProperty($parentID, $key, $value);
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $this->SendDebug('Socket', $open ? 'öffnen' : 'schließen', 0);
+            @IPS_ApplyChanges($parentID);
+        }
+    }
+
+    /** Name der SSL-Einstellung des Client Socket (je nach Symcon-Version unterschiedlich).
+     *  Host-/Zertifikatsprüfung bleibt so, wie sie im Socket eingestellt ist. */
+    private function SslKeys(array $config): array
+    {
+        $keys = [];
+        foreach (['UseSSL', 'SSL'] as $key) {
+            if (array_key_exists($key, $config)) {
+                $keys[] = $key;
+            }
+        }
+        return $keys;
+    }
+
+    private function StopAll(): void
+    {
+        $this->SetTimerInterval('TokenRefresh', 0);
+        $this->SetTimerInterval('KeepAlive', 0);
+        if (!$this->LoginPending()) {
+            $this->SetTimerInterval('LoginPoll', 0);
+        }
+        $this->SetMqttState(false);
+        $this->ConfigureSocket(false);
+    }
+
+    private function GetPendingLogin(): ?array
+    {
+        $login = json_decode($this->ReadAttributeString('DeviceLogin'), true);
+        if (!is_array($login) || (int) ($login['expires'] ?? 0) < time()) {
+            return null;
+        }
+        return $login;
+    }
+
+    private function LoginPending(): bool
+    {
+        return $this->GetPendingLogin() !== null;
+    }
+
+    private function LoginHintText(array $login): string
+    {
+        return 'Link unten im Browser öffnen, mit der BMW ID anmelden und den Code ' . $login['user_code']
+            . ' bestätigen (gültig bis ' . date('H:i', (int) $login['expires']) . ' Uhr). Die Instanz meldet sich danach von selbst.';
+    }
+
+    private function LoginStateText(): string
+    {
+        if ($this->ReadAttributeString('RefreshToken') === '') {
+            return 'Status: nicht angemeldet';
+        }
+        $vin = trim($this->ReadPropertyString('VIN'));
+        return 'Status: angemeldet' . ($vin !== '' ? ' – Fahrzeug ' . $vin : ' – VIN noch unbekannt')
+            . ' – Token gültig bis ' . date('H:i', $this->ReadAttributeInteger('TokenExpires')) . ' Uhr (wird automatisch erneuert)';
+    }
+
+    private function ErrorText($data): string
+    {
+        if (!is_array($data)) {
+            return '';
+        }
+        $text = (string) ($data['error_description'] ?? ($data['message'] ?? ($data['error'] ?? '')));
+        return $text !== '' ? '(' . $text . ')' : '';
+    }
+
+    private function SetStatusIfChanged(int $status): void
+    {
+        if ($this->GetStatus() !== $status) {
+            $this->SetStatus($status);
+        }
+    }
+}

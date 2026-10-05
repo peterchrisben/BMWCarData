@@ -1,0 +1,37 @@
+{
+  "elements": [
+    { "type": "Label", "caption": "Vorbereitung im BMW-Portal (bmw.de → Meine Fahrzeuge → BMW CarData): „CarData Client erstellen“, Client ID kopieren, „CarData API“ und „CarData Streaming“ einschalten und unter „Datenstrom konfigurieren“ alle gewünschten Werte auswählen." },
+    { "type": "ValidationTextBox", "name": "ClientID", "caption": "Client ID aus dem BMW-Portal", "width": "420px" },
+    { "type": "ValidationTextBox", "name": "VIN", "caption": "Fahrgestellnummer (VIN) – leer lassen, wird nach der Anmeldung automatisch eingetragen", "width": "420px" },
+    { "type": "CheckBox", "name": "CreateVariables", "caption": "Neue Werte automatisch als Variablen anlegen" },
+    {
+      "type": "ExpansionPanel", "caption": "Erweitert", "items": [
+        { "type": "CheckBox", "name": "ShowValueTime", "caption": "Zu jedem Wert zusätzlich den Zeitpunkt der Messung im Fahrzeug anlegen" },
+        { "type": "NumberSpinner", "name": "KeepAlive", "caption": "Verbindung prüfen alle", "suffix": "Sekunden", "minimum": 30, "maximum": 300 }
+      ]
+    }
+  ],
+  "actions": [
+    { "type": "Label", "name": "LoginState", "caption": "Status: nicht angemeldet" },
+    { "type": "Button", "name": "LoginButton", "caption": "Bei BMW anmelden", "onClick": "BMWCD_StartLogin($id);" },
+    { "type": "Label", "name": "LoginHint", "caption": "", "visible": false },
+    { "type": "ValidationTextBox", "name": "LoginLink", "caption": "Anmelde-Link (kopieren und im Browser öffnen)", "value": "", "visible": false, "width": "600px" },
+    {
+      "type": "ExpansionPanel", "caption": "Weitere Aktionen", "items": [
+        { "type": "Label", "caption": "Der Stream liefert Werte nur, wenn sie sich ändern. Für einen ersten Stand können die wichtigsten Werte einmalig über die CarData-API abgerufen werden (BMW erlaubt nur 50 Abrufe pro Tag)." },
+        { "type": "Button", "caption": "Aktuelle Werte jetzt abrufen", "onClick": "BMWCD_FetchCurrentValues($id);" },
+        { "type": "Label", "name": "ApiResult", "caption": "" },
+        { "type": "Button", "caption": "Stream neu verbinden", "onClick": "BMWCD_Reconnect($id);" },
+        { "type": "Button", "caption": "VIN aus dem BMW-Konto ermitteln", "onClick": "BMWCD_DetectVIN($id);" },
+        { "type": "Button", "caption": "Abmelden (gespeicherte Anmeldung löschen)", "onClick": "BMWCD_Logout($id);" }
+      ]
+    }
+  ],
+  "status": [
+    { "code": 104, "icon": "inactive", "caption": "Bitte Client ID eintragen" },
+    { "code": 201, "icon": "inactive", "caption": "Bitte unten auf „Bei BMW anmelden“ klicken" },
+    { "code": 202, "icon": "error", "caption": "Anmeldung abgelaufen – bitte neu bei BMW anmelden" },
+    { "code": 203, "icon": "error", "caption": "BMW lehnt die Stream-Verbindung ab – ist „CarData Streaming“ im BMW-Portal aktiviert?" },
+    { "code": 204, "icon": "inactive", "caption": "Warte auf Bestätigung der Anmeldung im Browser" }
+  ]
+}

@@ -1,0 +1,22 @@
+# BMW CarData (Instanz)
+
+Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hintergründe: siehe [README der Bibliothek](../README.md).
+
+## Einstellungen
+
+| Feld | Bedeutung |
+|---|---|
+| Client ID | Aus dem BMW-Portal (BMW CarData → CarData Client erstellen) |
+| Fahrgestellnummer (VIN) | Leer lassen – wird nach der Anmeldung automatisch eingetragen |
+| Neue Werte automatisch als Variablen anlegen | Jeder neue Datenpunkt aus dem Stream bekommt eine Variable |
+| Erweitert → Zeitpunkt der Messung | Legt zu jedem Wert eine Zeitpunkt-Variable an |
+| Erweitert → Verbindung prüfen alle | MQTT-Keep-Alive (Standard 60 Sekunden) |
+
+## Feste Variablen
+
+| Variable | Bedeutung |
+|---|---|
+| Stream verbunden | Verbindung zum BMW-Stream steht |
+| Letzte Daten | Zeitpunkt der letzten empfangenen Werte |
+
+Alle weiteren Variablen entstehen automatisch, sobald BMW den jeweiligen Wert sendet.
