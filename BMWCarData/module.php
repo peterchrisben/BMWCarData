@@ -102,8 +102,11 @@ class BMWCarData extends IPSModule
             $this->RegisterMessage($parentID, IM_CHANGESTATUS);
         }
 
-        $this->SetBuffer('Rx', '');
-        $this->SetMqttState(false);
+        // Eine laufende Stream-Verbindung bleibt bestehen („Änderungen übernehmen“ soll sie nicht unterbrechen)
+        if (!$this->ParentActive()) {
+            $this->SetBuffer('Rx', '');
+            $this->SetMqttState(false);
+        }
 
         if (trim($this->ReadPropertyString('ClientID')) === '') {
             $this->StopAll();
@@ -127,8 +130,16 @@ class BMWCarData extends IPSModule
             return;
         }
         $this->ConfigureSocket(true);
-        if ($this->ParentActive()) {
-            $this->MqttConnect();
+        if (!$this->ParentActive()) {
+            return;
+        }
+        if (!$this->MqttConnected()) {
+            if ((int) $this->GetBuffer('ConnectSent') === 0) {
+                $this->MqttConnect();
+            }
+        } elseif ($this->GetBuffer('Topic') !== $this->StreamTopic()) {
+            $this->SendDebug('MQTT', 'VIN geändert → neu verbinden', 0);
+            $this->Reconnect();
         }
     }
 
@@ -145,6 +156,7 @@ class BMWCarData extends IPSModule
                     if ((int) $Data[0] === 102) {
                         $this->SendDebug('Socket', 'Verbindung offen → MQTT-Anmeldung', 0);
                         $this->SetBuffer('Rx', '');
+                        $this->SetMqttState(false);   // neue TCP-Verbindung → neu anmelden
                         $this->MqttConnect();
                     } else {
                         $this->SendDebug('Socket', 'Verbindung getrennt (Status ' . $Data[0] . ')', 0);
@@ -415,10 +427,8 @@ class BMWCarData extends IPSModule
         $this->MqttDisconnect();
         $this->ConfigureSocket(false);
         $this->ConfigureSocket(true);
-        // Ist der Socket schon offen (kein Statuswechsel), selbst anmelden
-        if ($this->ParentActive() && !$this->MqttConnected()) {
-            $this->MqttConnect();
-        }
+        // Die Anmeldung (CONNECT) erfolgt, sobald der Socket wieder offen meldet (IM_CHANGESTATUS),
+        // sonst spätestens über die Verbindungsüberwachung.
         return true;
     }
 
@@ -440,9 +450,12 @@ class BMWCarData extends IPSModule
         $lastRx = (int) $this->GetBuffer('LastRx');
 
         if (!$this->MqttConnected()) {
-            // Anmeldung hängt → erneut versuchen
-            if (time() - (int) $this->GetBuffer('ConnectSent') > 20) {
+            $sent = (int) $this->GetBuffer('ConnectSent');
+            if ($sent === 0) {
                 $this->MqttConnect();
+            } elseif (time() - $sent > 20) {
+                // Anmeldung hängt → Verbindung komplett neu aufbauen (kein zweites CONNECT auf derselben Verbindung)
+                $this->Reconnect();
             }
             return false;
         }
@@ -553,6 +566,9 @@ class BMWCarData extends IPSModule
             $this->SendDebug('MQTT', 'Keine Zugangsdaten – bitte anmelden', 0);
             return;
         }
+        if ($this->MqttConnected()) {
+            return;   // ein zweites CONNECT auf derselben Verbindung beendet BMW sofort
+        }
         $keepAlive = $this->ReadPropertyInteger('KeepAlive');
         $variable = $this->Str('MQTT') . "\x04" . "\xC2" . pack('n', $keepAlive);   // Level 4, User+Passwort+CleanSession
         $payload = $this->Str($gcid) . $this->Str($gcid) . $this->Str($password);
@@ -569,11 +585,16 @@ class BMWCarData extends IPSModule
         $this->SetMqttState(false);
     }
 
+    private function StreamTopic(): string
+    {
+        $vin = trim($this->ReadPropertyString('VIN'));
+        return $this->ReadAttributeString('GCID') . '/' . ($vin !== '' ? $vin : '+');
+    }
+
     private function MqttSubscribe(): void
     {
-        $gcid = $this->ReadAttributeString('GCID');
-        $vin = trim($this->ReadPropertyString('VIN'));
-        $topic = $gcid . '/' . ($vin !== '' ? $vin : '+');
+        $topic = $this->StreamTopic();
+        $this->SetBuffer('Topic', $topic);
         $payload = pack('n', 1) . $this->Str($topic) . "\x01";
         $this->SendDebug('MQTT', 'SUBSCRIBE ' . $topic, 0);
         $this->SendPacket("\x82" . $this->RemainingLength(strlen($payload)) . $payload);
@@ -718,6 +739,7 @@ class BMWCarData extends IPSModule
     private function SetMqttState(bool $connected): void
     {
         $this->SetBuffer('MqttConnected', $connected ? '1' : '0');
+        $this->SetBuffer('ConnectSent', '0');
         if (@$this->GetIDForIdent('StreamConnected') && $this->GetValue('StreamConnected') !== $connected) {
             $this->SetValue('StreamConnected', $connected);
         }
@@ -771,6 +793,9 @@ class BMWCarData extends IPSModule
             }
             $this->RememberMeta($descriptor, $unit, $value);
             $this->WriteValue($ident, $value, $descriptor);
+            if (is_int($value) || is_float($value)) {
+                $this->EnsureFloatPresentation($descriptor, $ident, $unit, $value);
+            }
             $count++;
 
             if ($showTime && isset($entry['timestamp'])) {
@@ -950,6 +975,34 @@ class BMWCarData extends IPSModule
         ];
     }
 
+    /** Darstellung einer Zahlen-Variable aktualisieren, wenn sie nicht mehr passt (z. B. kPa → bar) */
+    private function EnsureFloatPresentation(string $descriptor, string $ident, ?string $unit, $sample, bool $force = false): void
+    {
+        $varID = $this->VarID($ident);
+        if (!$varID || IPS_GetVariable($varID)['VariableType'] !== VARIABLETYPE_FLOAT) {
+            return;
+        }
+        $wanted = $this->FloatPresentation($descriptor, $unit, $sample);
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        $applied = $meta[$descriptor]['ps'] ?? null;
+        $key = $wanted['SUFFIX'] . '|' . $wanted['DIGITS'];
+        if (!$force && $applied === $key) {
+            return;
+        }
+        if ($applied === null && !$force) {
+            // Variable ist schon passend angelegt – nur merken
+            $meta[$descriptor]['ps'] = $key;
+            $this->WriteAttributeString('Meta', json_encode($meta));
+            if (!$this->IsPressureInBar($unit)) {
+                return;
+            }
+        }
+        $this->SetVarPresentation($varID, $wanted);
+        $meta[$descriptor]['ps'] = $key;
+        $this->WriteAttributeString('Meta', json_encode($meta));
+        $this->SendDebug('Darstellung', IPS_GetName($varID) . ' →' . $wanted['SUFFIX'], 0);
+    }
+
     /** Reifendruck: BMW liefert kPa, angezeigt wird bar (bei „Namen und Werte auf Deutsch“) */
     private function IsPressureInBar(?string $unit): bool
     {
@@ -1030,7 +1083,7 @@ class BMWCarData extends IPSModule
             } elseif ($type === VARIABLETYPE_FLOAT && in_array($meta[$descriptor]['n'] ?? '', ['i', 'f'], true)) {
                 // nur wenn Zahlentyp bekannt ist – sonst bleibt die Darstellung bis zum nächsten Wert unverändert
                 $sample = $meta[$descriptor]['n'] === 'i' ? 1 : 1.5;
-                $this->SetVarPresentation($varID, $this->FloatPresentation($descriptor, $meta[$descriptor]['u'] ?? null, $sample));
+                $this->EnsureFloatPresentation($descriptor, $ident, $meta[$descriptor]['u'] ?? null, $sample, true);
                 if (isset($meta[$descriptor]['v'])) {
                     $this->WriteValue($ident, $meta[$descriptor]['v'], $descriptor);
                 }
@@ -1187,12 +1240,16 @@ class BMWCarData extends IPSModule
     /** Darstellung setzen: Array = Darstellung, String = Profil (z. B. ~Switch), '' = keine */
     private function SetVarPresentation(int $id, $presentation): void
     {
-        if (is_array($presentation)) {
-            IPS_SetVariableCustomProfile($id, '');
-            IPS_SetVariableCustomPresentation($id, $presentation);
-        } else {
-            IPS_SetVariableCustomPresentation($id, []);
-            IPS_SetVariableCustomProfile($id, (string) $presentation);
+        try {
+            if (is_array($presentation)) {
+                IPS_SetVariableCustomProfile($id, '');
+                IPS_SetVariableCustomPresentation($id, $presentation);
+            } else {
+                IPS_SetVariableCustomPresentation($id, []);
+                IPS_SetVariableCustomProfile($id, (string) $presentation);
+            }
+        } catch (Throwable $e) {
+            $this->LogMessage('Darstellung von ' . IPS_GetName($id) . ' konnte nicht gesetzt werden: ' . $e->getMessage(), KL_WARNING);
         }
     }
 

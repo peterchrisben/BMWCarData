@@ -2,6 +2,13 @@
 
 ## Version 1.0
 
+### Build 6 (05.10.2026)
+
+#### Behoben
+- „Änderungen übernehmen“ hat bei laufendem Stream eine zweite MQTT-Anmeldung gesendet. BMW hat die Verbindung daraufhin getrennt („Fehler beim Lesen: End of file“ im Client Socket, Instanz kurz fehlerhaft). Die Verbindung bleibt jetzt bestehen; nur bei geänderter VIN wird neu verbunden.
+- Neuverbindung (Token-Erneuerung, Verbindungsüberwachung) sendet nur noch eine Anmeldung, sobald der Socket offen ist.
+- Reifendruck: vorhandene Variablen aus älteren Builds werden beim nächsten Wert von kPa auf bar umgestellt.
+
 ### Build 5 (05.10.2026)
 
 #### Neu

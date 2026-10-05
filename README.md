@@ -1,6 +1,6 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 5)
+Aktuelle Version: 1.0 (Build 6)
 
 Fahrzeugdaten von BMW (und MINI) **live** in IP-Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
