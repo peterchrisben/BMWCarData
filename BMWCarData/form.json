@@ -1,6 +1,8 @@
 {
   "elements": [
-    { "type": "Label", "caption": "Vorbereitung im BMW-Portal (bmw.de → Meine Fahrzeuge → BMW CarData): „CarData Client erstellen“, Client ID kopieren, „CarData API“ und „CarData Streaming“ einschalten und unter „Datenstrom konfigurieren“ alle gewünschten Werte auswählen." },
+    { "type": "Label", "caption": "So bekommst du die Client ID: Am PC https://www.bmw.de/de-de/mybmw/vehicle-overview öffnen, mit der BMW ID anmelden, Fahrzeug anklicken und nach unten zum Bereich „BMW CarData“ scrollen." },
+    { "type": "Label", "caption": "Dort „CarData Client erstellen“ klicken, Client ID kopieren, beide Schalter (CarData API und CarData Stream) mit ca. 30 Sekunden Abstand einschalten und unter „CARDATA STREAMING“ → „Datenstream konfigurieren“ alle Werte anhaken." },
+    { "type": "Label", "caption": "Kein Bereich „BMW CarData“? Dann ist die BMW ID nicht Hauptnutzer des Fahrzeugs (in der My-BMW-App prüfen)." },
     { "type": "ValidationTextBox", "name": "ClientID", "caption": "Client ID aus dem BMW-Portal", "width": "420px" },
     { "type": "ValidationTextBox", "name": "VIN", "caption": "Fahrgestellnummer (VIN) – leer lassen, wird nach der Anmeldung automatisch eingetragen", "width": "420px" },
     { "type": "CheckBox", "name": "CreateVariables", "caption": "Neue Werte automatisch als Variablen anlegen" },

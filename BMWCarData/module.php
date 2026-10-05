@@ -80,6 +80,12 @@ class BMWCarData extends IPSModule
 
         $this->RegisterVariableBoolean('StreamConnected', 'Stream verbunden', '~Switch', 1);
         $this->RegisterVariableInteger('LastMessage', 'Letzte Daten', '~UnixTimestamp', 2);
+        $this->RegisterVariableInteger('ApiCallsLeft', 'API-Abrufe heute übrig', [
+            'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
+            'SUFFIX'       => ' von ' . self::API_DAY_LIMIT,
+            'DIGITS'       => 0
+        ], 3);
+        $this->UpdateApiVariable();
 
         $parentID = $this->GetParentID();
         if ($parentID > 0) {
@@ -388,6 +394,7 @@ class BMWCarData extends IPSModule
     /** Hält die Verbindung (PINGREQ) und überwacht sie. Läuft per Timer. */
     public function KeepAlive(): bool
     {
+        $this->UpdateApiVariable();   // setzt den Zähler nach Mitternacht zurück
         if ($this->ReadAttributeString('RefreshToken') === '') {
             return false;
         }
@@ -903,7 +910,21 @@ class BMWCarData extends IPSModule
             $body = json_encode($json);
         }
         [$code, $raw] = $this->HttpRequest($method, self::URL_API . $path, $headers, $body);
+        if ($code === 429) {
+            // BMW meldet: Kontingent verbraucht (z. B. durch andere Programme mit derselben BMW ID)
+            $this->WriteAttributeString('ApiQuota', json_encode(['day' => date('Y-m-d'), 'count' => self::API_DAY_LIMIT]));
+        }
+        $this->UpdateApiVariable();
         return [$code, json_decode($raw, true)];
+    }
+
+    /** Variable „API-Abrufe heute übrig“ aktualisieren */
+    private function UpdateApiVariable(): void
+    {
+        $left = $this->ApiCallsLeft();
+        if (@$this->GetIDForIdent('ApiCallsLeft') && $this->GetValue('ApiCallsLeft') !== $left) {
+            $this->SetValue('ApiCallsLeft', $left);
+        }
     }
 
     private function ApiCallsLeft(): int

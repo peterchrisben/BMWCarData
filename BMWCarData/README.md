@@ -18,5 +18,6 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 |---|---|
 | Stream verbunden | Verbindung zum BMW-Stream steht |
 | Letzte Daten | Zeitpunkt der letzten empfangenen Werte |
+| API-Abrufe heute übrig | Verbleibende API-Abrufe des Tages (von 50); Stream-Daten zählen nicht |
 
 Alle weiteren Variablen entstehen automatisch, sobald BMW den jeweiligen Wert sendet.

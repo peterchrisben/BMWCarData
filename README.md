@@ -1,6 +1,6 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 1)
+Aktuelle Version: 1.0 (Build 2)
 
 Fahrzeugdaten von BMW (und MINI) **live** in IP-Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
@@ -11,7 +11,7 @@ Kein Smartcar, kein Zusatzdienst, keine Kosten.
 - Live-Daten per Stream: Sobald sich im Auto ein Wert ändert, schickt BMW ihn an Symcon
 - Alle Werte, die du im BMW-Portal für den Datenstrom auswählst, werden automatisch als Variablen angelegt (mit deutschen Namen für die wichtigsten Werte, z. B. Ladestand, Reichweite, Kilometerstand, Türen, Reifendruck, Position)
 - Tokens werden automatisch erneuert, die Verbindung wird überwacht und bei Bedarf neu aufgebaut
-- Optional: Werte einmalig über die CarData-API abrufen (für einen ersten Stand; BMW erlaubt 50 Abrufe pro Tag)
+- Optional: Werte einmalig über die CarData-API abrufen (für einen ersten Stand; BMW erlaubt 50 Abrufe pro Tag). Die Variable **„API-Abrufe heute übrig“** zeigt, wie viele noch frei sind.
 
 Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 
@@ -23,13 +23,28 @@ Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 
 ## Einrichtung
 
-### 1. Im BMW-Portal
+### 1. Im BMW-Portal: Client ID erzeugen
 
-1. Auf **bmw.de** mit der BMW ID anmelden → **Meine Fahrzeuge** → Fahrzeug → **BMW CarData**.
-2. Unter „Technischer Zugriff auf BMW CarData“ auf **CarData Client erstellen** klicken.
-3. Die **Client ID** kopieren.
-4. **CarData API** und **CarData Streaming** einschalten (zwischen den beiden Schaltern ein paar Sekunden warten).
-5. **Datenstrom konfigurieren**: alle Werte anhaken, die in Symcon ankommen sollen.
+Die Client ID gibt es nicht in der My-BMW-App, sondern nur auf der Webseite.
+
+1. Im Browser (am PC) direkt diese Seite öffnen:
+   **https://www.bmw.de/de-de/mybmw/vehicle-overview**
+   Alternativ: bmw.de → oben rechts das Personen-Symbol (Profil) → **Fahrzeugübersicht**.
+2. Mit der **BMW ID** anmelden (dieselbe E-Mail/dasselbe Passwort wie in der My-BMW-App).
+3. In der Fahrzeugübersicht das Fahrzeug anklicken und nach unten scrollen bis zum Bereich **BMW CarData**.
+4. Im Abschnitt **„Technischer Zugriff auf BMW CarData“** auf **„CarData Client erstellen“** klicken.
+5. Es erscheint die **Client ID** (lange Zeichenkette mit Bindestrichen, z. B. `1a2b3c4d-…`) → kopieren.
+6. Darunter zwei blaue Schalter:
+   - **„Zugriff auf die CarData API beantragen“** einschalten → **ca. 30 Sekunden warten**
+   - **„CarData Stream“** einschalten → wieder kurz warten
+   Kommt eine Fehlermeldung: Seite neu laden und den Schalter erneut setzen (bei BMW hakt das oft, manchmal mehrfach).
+7. Weiter unten im Abschnitt **„CARDATA STREAMING“** auf **„Datenstream konfigurieren“** klicken. Dort alle Werte (Attribute) anhaken, die in Symcon ankommen sollen, und speichern. Erst danach richtet BMW den Stream ein – ohne diesen Schritt kommen keine Live-Daten.
+   Später kannst du hier jederzeit Werte hinzufügen oder entfernen; neue Werte legt das Modul automatisch als Variable an.
+
+**Kein Bereich „BMW CarData“ zu sehen?**
+- Das Fahrzeug muss in deiner BMW ID als **Hauptnutzer** hinterlegt sein (in der My-BMW-App: Fahrzeug hinzugefügt und bestätigt). Als Zweitnutzer gibt es keinen CarData-Zugang.
+- Unbedingt die **deutsche** Seite (bmw.de) verwenden – das Fahrzeug muss im selben Land registriert sein.
+- Am PC im Browser öffnen, nicht in der App.
 
 ### 2. In Symcon
 
@@ -38,6 +53,9 @@ Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 3. **Bei BMW anmelden** klicken. Es erscheinen ein Code und ein Link.
 4. Link im Browser öffnen, mit der BMW ID anmelden und den Code bestätigen.
 5. Die Instanz meldet sich innerhalb weniger Sekunden selbst, trägt die VIN ein und verbindet den Stream.
+
+   > **Hinweis:** Direkt nach der Anmeldung kann oben kurz *„Die Konfiguration einer übergeordneten Instanz ist fehlerhaft“* stehen. Das ist der Client Socket, der gerade die Verbindung zu BMW aufbaut. Formular schließen und nach ein paar Sekunden neu öffnen – ist die Meldung weg und steht die Variable **„Stream verbunden“** auf an, ist alles in Ordnung.
+   > Bleibt die Meldung: auf „Konfigurieren“ klicken und im Client Socket prüfen, ob Host `customer.streaming-cardata.bmwgroup.com`, Port `9000` und SSL eingeschaltet sind.
 6. Optional unter „Weitere Aktionen“: **Aktuelle Werte jetzt abrufen**, damit die wichtigsten Werte sofort da sind.
 
 Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto einen Wert sendet (vor allem beim Fahren, Laden, Ab- und Aufschließen).
@@ -45,6 +63,7 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 ## Gut zu wissen
 
 - BMW schickt nur **Änderungen**. Ein parkendes Auto sendet wenig.
+- Das Tageslimit von 50 gilt nur für die **API** (Button „Aktuelle Werte jetzt abrufen“, VIN-Ermittlung). Daten aus dem **Stream** zählen nicht dazu. Der Zähler im Modul beginnt um Mitternacht neu. Nutzen andere Programme dieselbe BMW ID für API-Abrufe, zählt BMW diese mit – meldet BMW „Limit erreicht“, setzt das Modul den Zähler auf 0.
 - Die Anmeldung bleibt gültig, solange Symcon die Tokens regelmäßig erneuert. War Symcon länger aus (ca. 2 Wochen), einfach neu anmelden.
 - Pro CarData Client ist nur **eine** Stream-Verbindung sinnvoll. Wer den Stream parallel z. B. in Home Assistant nutzt, legt dafür einen eigenen Client an.
 - Variablen, die du nicht brauchst, kannst du einfach löschen. Möchtest du keine neuen mehr bekommen, nimm das Häkchen „Neue Werte automatisch als Variablen anlegen“ raus.
