@@ -44,6 +44,7 @@ class BMWCarData extends IPSModule
         $this->RegisterPropertyBoolean('Translate', true);
         $this->RegisterPropertyBoolean('ShowValueTime', false);
         $this->RegisterPropertyBoolean('SortVariables', true);
+        $this->RegisterPropertyBoolean('GroupFolders', true);
         $this->RegisterPropertyString('ValueSelection', '[]');
         $this->RegisterPropertyInteger('KeepAlive', 60);
 
@@ -92,6 +93,7 @@ class BMWCarData extends IPSModule
         ], 3);
         $this->UpdateApiVariable();
         $this->RemoveHiddenVariables();
+        $this->ArrangeGroupFolders();
         $this->ApplyTranslation();
         $this->SortValueVariables();
 
@@ -759,7 +761,7 @@ class BMWCarData extends IPSModule
                 $knownChanged = true;
             }
 
-            $varID = @$this->GetIDForIdent($ident);
+            $varID = $this->VarID($ident);
             if (!$varID) {
                 if (!$create) {
                     continue;
@@ -775,14 +777,15 @@ class BMWCarData extends IPSModule
                 $ts = strtotime((string) $entry['timestamp']);
                 if ($ts !== false) {
                     $tIdent = $ident . '_T';
-                    if (!@$this->GetIDForIdent($tIdent)) {
+                    if (!$this->VarID($tIdent)) {
                         $tName = BMWCarDataDescriptors::Name($descriptor, $this->ReadPropertyBoolean('Translate')) . ' (Zeitpunkt)';
-                        $this->RegisterVariableInteger($tIdent, $tName, '~UnixTimestamp', 9000);
+                        $this->CreateVar($tIdent, $tName, VARIABLETYPE_INTEGER, '~UnixTimestamp', $descriptor);
                         $this->RememberAutoName($tIdent, $tName);
                         $created = true;
                     }
-                    if ($this->GetValue($tIdent) !== $ts) {
-                        $this->SetValue($tIdent, $ts);
+                    $tID = $this->VarID($tIdent);
+                    if (GetValue($tID) !== $ts) {
+                        SetValue($tID, $ts);
                     }
                 }
             }
@@ -812,7 +815,7 @@ class BMWCarData extends IPSModule
         $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
         $groups = array_fill_keys(array_keys(BMWCarDataDescriptors::GROUPS), []);
         foreach ($known as $descriptor) {
-            $varID = @$this->GetIDForIdent(BMWCarDataDescriptors::Ident($descriptor));
+            $varID = $this->VarID(BMWCarDataDescriptors::Ident($descriptor));
             if (!$varID) {
                 continue;
             }
@@ -820,7 +823,7 @@ class BMWCarData extends IPSModule
                 'id'   => $varID,
                 'rank' => BMWCarDataDescriptors::Rank($descriptor),
                 'name' => IPS_GetName($varID),
-                'time' => @$this->GetIDForIdent(BMWCarDataDescriptors::Ident($descriptor) . '_T')
+                'time' => $this->VarID(BMWCarDataDescriptors::Ident($descriptor) . '_T')
             ];
         }
         $groupIndex = 0;
@@ -838,7 +841,7 @@ class BMWCarData extends IPSModule
                 }
                 return strnatcasecmp($a['name'], $b['name']);
             });
-            $position = $groupIndex * 1000;
+            $position = $this->ReadPropertyBoolean('GroupFolders') ? 0 : $groupIndex * 1000;
             foreach ($entries as $entry) {
                 $position += 2;
                 $this->SetPositionIfChanged($entry['id'], $position);
@@ -868,9 +871,7 @@ class BMWCarData extends IPSModule
         foreach (array_keys($this->HiddenDescriptors()) as $descriptor) {
             $ident = BMWCarDataDescriptors::Ident($descriptor);
             foreach ([$ident, $ident . '_T'] as $id) {
-                if (@$this->GetIDForIdent($id)) {
-                    $this->UnregisterVariable($id);
-                }
+                $this->DeleteVar($id);
             }
         }
     }
@@ -886,7 +887,7 @@ class BMWCarData extends IPSModule
         $rows = [];
         foreach ($known as $descriptor) {
             $group = BMWCarDataDescriptors::Group($descriptor);
-            $varID = @$this->GetIDForIdent(BMWCarDataDescriptors::Ident($descriptor));
+            $varID = $this->VarID(BMWCarDataDescriptors::Ident($descriptor));
             $rows[] = [
                 'Show'       => $force ?? !isset($hidden[$descriptor]),
                 'Group'      => BMWCarDataDescriptors::GROUPS[$group],
@@ -915,14 +916,13 @@ class BMWCarData extends IPSModule
     {
         $translate = $this->ReadPropertyBoolean('Translate');
         $name = BMWCarDataDescriptors::Name($descriptor, $translate);
-        $position = 9000;   // endgültige Position setzt SortValueVariables()
         if (is_bool($value)) {
-            $this->RegisterVariableBoolean($ident, $name, $this->BoolPresentation($descriptor), $position);
+            $this->CreateVar($ident, $name, VARIABLETYPE_BOOLEAN, $this->BoolPresentation($descriptor), $descriptor);
         } elseif (is_int($value) || is_float($value) || (is_string($value) && is_numeric($value))) {
             $number = is_string($value) ? $value + 0 : $value;
-            $this->RegisterVariableFloat($ident, $name, $this->FloatPresentation($descriptor, $unit, $number), $position);
+            $this->CreateVar($ident, $name, VARIABLETYPE_FLOAT, $this->FloatPresentation($descriptor, $unit, $number), $descriptor);
         } else {
-            $this->RegisterVariableString($ident, $name, '', $position);
+            $this->CreateVar($ident, $name, VARIABLETYPE_STRING, '', $descriptor);
         }
         $this->RememberAutoName($ident, $name);
         $this->SendDebug('Variable', 'neu: ' . $name . ' (' . $descriptor . ')', 0);
@@ -938,11 +938,22 @@ class BMWCarData extends IPSModule
         $suffix = $this->ReadPropertyBoolean('Translate')
             ? BMWCarDataDescriptors::Suffix($unit)
             : (($unit ?? '') !== '' ? ' ' . $unit : '');
+        $digits = BMWCarDataDescriptors::Digits($descriptor, $number);
+        if ($this->IsPressureInBar($unit)) {
+            $suffix = ' bar';
+            $digits = 1;
+        }
         return [
             'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
             'SUFFIX'       => $suffix,
-            'DIGITS'       => BMWCarDataDescriptors::Digits($descriptor, $number)
+            'DIGITS'       => $digits
         ];
+    }
+
+    /** Reifendruck: BMW liefert kPa, angezeigt wird bar (bei „Namen und Werte auf Deutsch“) */
+    private function IsPressureInBar(?string $unit): bool
+    {
+        return $this->ReadPropertyBoolean('Translate') && strtolower((string) $unit) === 'kpa';
     }
 
     /** Merkt sich Einheit und Rohwert (Text) je Datenpunkt, damit Übersetzung an/aus sofort wirkt */
@@ -956,6 +967,9 @@ class BMWCarData extends IPSModule
         }
         if (is_string($value) && !is_numeric($value) && strlen($value) <= 200) {
             $new['r'] = $value;
+        }
+        if (strtolower((string) ($new['u'] ?? '')) === 'kpa' && is_numeric($value)) {
+            $new['v'] = $value + 0;   // Rohwert in kPa, damit Umschalten bar/kPa sofort wirkt
         }
         $new['n'] = is_int($value) ? 'i' : (is_float($value) ? 'f' : ($new['n'] ?? ''));
         if ($new !== $entry) {
@@ -985,7 +999,7 @@ class BMWCarData extends IPSModule
         $auto = json_decode($this->ReadAttributeString('AutoNames'), true) ?: [];
         foreach ($known as $descriptor) {
             $ident = BMWCarDataDescriptors::Ident($descriptor);
-            $varID = @$this->GetIDForIdent($ident);
+            $varID = $this->VarID($ident);
             if (!$varID) {
                 continue;
             }
@@ -999,7 +1013,7 @@ class BMWCarData extends IPSModule
             if (in_array($current, $autoNames, true) || $current === $wanted) {
                 $this->RememberAutoName($ident, $wanted);
             }
-            $timeID = @$this->GetIDForIdent($ident . '_T');
+            $timeID = $this->VarID($ident . '_T');
             if ($timeID) {
                 $tCurrent = IPS_GetName($timeID);
                 $tWanted = $wanted . ' (Zeitpunkt)';
@@ -1011,17 +1025,19 @@ class BMWCarData extends IPSModule
             }
             // Darstellung / Wert
             $type = IPS_GetVariable($varID)['VariableType'];
-            $name = IPS_GetName($varID);
             if ($type === VARIABLETYPE_BOOLEAN) {
-                $this->RegisterVariableBoolean($ident, $name, $this->BoolPresentation($descriptor), 9000);
+                $this->SetVarPresentation($varID, $this->BoolPresentation($descriptor));
             } elseif ($type === VARIABLETYPE_FLOAT && in_array($meta[$descriptor]['n'] ?? '', ['i', 'f'], true)) {
                 // nur wenn Zahlentyp bekannt ist – sonst bleibt die Darstellung bis zum nächsten Wert unverändert
                 $sample = $meta[$descriptor]['n'] === 'i' ? 1 : 1.5;
-                $this->RegisterVariableFloat($ident, $name, $this->FloatPresentation($descriptor, $meta[$descriptor]['u'] ?? null, $sample), 9000);
+                $this->SetVarPresentation($varID, $this->FloatPresentation($descriptor, $meta[$descriptor]['u'] ?? null, $sample));
+                if (isset($meta[$descriptor]['v'])) {
+                    $this->WriteValue($ident, $meta[$descriptor]['v'], $descriptor);
+                }
             } elseif ($type === VARIABLETYPE_STRING) {
                 $raw = $meta[$descriptor]['r'] ?? null;
-                if ($raw === null && isset(BMWCarDataDescriptors::VALUES[(string) $this->GetValue($ident)])) {
-                    $raw = (string) $this->GetValue($ident);   // Variable aus älterer Version mit Rohwert
+                if ($raw === null && isset(BMWCarDataDescriptors::VALUES[(string) GetValue($varID)])) {
+                    $raw = (string) GetValue($varID);   // Variable aus älterer Version mit Rohwert
                     $this->RememberMeta($descriptor, null, $raw);
                 }
                 if ($raw !== null) {
@@ -1033,7 +1049,10 @@ class BMWCarData extends IPSModule
 
     private function WriteValue(string $ident, $value, string $descriptor = ''): void
     {
-        $varID = $this->GetIDForIdent($ident);
+        $varID = $this->VarID($ident);
+        if (!$varID) {
+            return;
+        }
         $type = IPS_GetVariable($varID)['VariableType'];
         switch ($type) {
             case VARIABLETYPE_BOOLEAN:
@@ -1051,6 +1070,12 @@ class BMWCarData extends IPSModule
                     return;
                 }
                 $new = (float) $value;
+                if ($descriptor !== '') {
+                    $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+                    if ($this->IsPressureInBar($meta[$descriptor]['u'] ?? null)) {
+                        $new = round($new / 100, 2);
+                    }
+                }
                 break;
             default:
                 if (is_array($value)) {
@@ -1064,8 +1089,147 @@ class BMWCarData extends IPSModule
                     }
                 }
         }
-        if ($this->GetValue($ident) !== $new) {
-            $this->SetValue($ident, $new);
+        if (GetValue($varID) !== $new) {
+            SetValue($varID, $new);
+        }
+    }
+
+    // ================================================================ intern: Themen-Ordner (Dummy-Instanzen)
+
+    /** ID einer Wert-Variable – direkt unter der Instanz oder in einem Themen-Ordner. 0 = nicht vorhanden */
+    private function VarID(string $ident): int
+    {
+        $id = @IPS_GetObjectIDByIdent($ident, $this->InstanceID);
+        if ($id) {
+            return (int) $id;
+        }
+        foreach ($this->GroupFolderIDs() as $folderID) {
+            $id = @IPS_GetObjectIDByIdent($ident, $folderID);
+            if ($id) {
+                return (int) $id;
+            }
+        }
+        return 0;
+    }
+
+    /** Vorhandene Themen-Ordner: [Gruppe => ObjektID] */
+    private function GroupFolderIDs(): array
+    {
+        $folders = [];
+        foreach (array_keys(BMWCarDataDescriptors::GROUPS) as $group) {
+            $id = @IPS_GetObjectIDByIdent('G_' . $group, $this->InstanceID);
+            if ($id) {
+                $folders[$group] = (int) $id;
+            }
+        }
+        return $folders;
+    }
+
+    /** Ziel-Elternobjekt für einen Datenpunkt; legt den Themen-Ordner bei Bedarf an */
+    private function ParentFor(string $descriptor): int
+    {
+        if (!$this->ReadPropertyBoolean('GroupFolders')) {
+            return $this->InstanceID;
+        }
+        $group = BMWCarDataDescriptors::Group($descriptor);
+        $id = @IPS_GetObjectIDByIdent('G_' . $group, $this->InstanceID);
+        if ($id) {
+            return (int) $id;
+        }
+        $id = IPS_CreateInstance($this->DummyModuleID());
+        IPS_SetParent($id, $this->InstanceID);
+        IPS_SetIdent($id, 'G_' . $group);
+        IPS_SetName($id, BMWCarDataDescriptors::GROUPS[$group]);
+        IPS_SetPosition($id, 1000 * (array_search($group, array_keys(BMWCarDataDescriptors::GROUPS), true) + 1));
+        $this->SendDebug('Ordner', 'angelegt: ' . BMWCarDataDescriptors::GROUPS[$group], 0);
+        return $id;
+    }
+
+    private function DummyModuleID(): string
+    {
+        foreach (IPS_GetModuleList() as $guid) {
+            if ((IPS_GetModule($guid)['ModuleName'] ?? '') === 'Dummy Module') {
+                return $guid;
+            }
+        }
+        return '{485D0419-BE97-4548-AA9C-C083EB82E61E}';
+    }
+
+    /** Wert-Variable anlegen (im Themen-Ordner oder direkt unter der Instanz) */
+    private function CreateVar(string $ident, string $name, int $type, $presentation, string $descriptor): int
+    {
+        $parent = $this->ParentFor($descriptor);
+        if ($parent === $this->InstanceID) {
+            switch ($type) {
+                case VARIABLETYPE_BOOLEAN:
+                    $this->RegisterVariableBoolean($ident, $name, $presentation, 9000);
+                    break;
+                case VARIABLETYPE_INTEGER:
+                    $this->RegisterVariableInteger($ident, $name, $presentation, 9000);
+                    break;
+                case VARIABLETYPE_FLOAT:
+                    $this->RegisterVariableFloat($ident, $name, $presentation, 9000);
+                    break;
+                default:
+                    $this->RegisterVariableString($ident, $name, $presentation, 9000);
+            }
+            return $this->VarID($ident);
+        }
+        $id = IPS_CreateVariable($type);
+        IPS_SetParent($id, $parent);
+        IPS_SetIdent($id, $ident);
+        IPS_SetName($id, $name);
+        IPS_SetPosition($id, 9000);
+        $this->SetVarPresentation($id, $presentation);
+        return $id;
+    }
+
+    /** Darstellung setzen: Array = Darstellung, String = Profil (z. B. ~Switch), '' = keine */
+    private function SetVarPresentation(int $id, $presentation): void
+    {
+        if (is_array($presentation)) {
+            IPS_SetVariableCustomProfile($id, '');
+            IPS_SetVariableCustomPresentation($id, $presentation);
+        } else {
+            IPS_SetVariableCustomPresentation($id, []);
+            IPS_SetVariableCustomProfile($id, (string) $presentation);
+        }
+    }
+
+    private function DeleteVar(string $ident): void
+    {
+        $id = $this->VarID($ident);
+        if (!$id) {
+            return;
+        }
+        if (IPS_GetParent($id) === $this->InstanceID) {
+            $this->UnregisterVariable($ident);
+        } else {
+            IPS_DeleteVariable($id);
+        }
+    }
+
+    /** Variablen in die Themen-Ordner verschieben (oder zurück) und leere Ordner entfernen */
+    private function ArrangeGroupFolders(): void
+    {
+        $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
+        foreach ($known as $descriptor) {
+            $ident = BMWCarDataDescriptors::Ident($descriptor);
+            foreach ([$ident, $ident . '_T'] as $varIdent) {
+                $id = $this->VarID($varIdent);
+                if (!$id) {
+                    continue;
+                }
+                $target = $this->ParentFor($descriptor);
+                if (IPS_GetParent($id) !== $target) {
+                    IPS_SetParent($id, $target);   // ID, Archiv und Verknüpfungen bleiben erhalten
+                }
+            }
+        }
+        foreach ($this->GroupFolderIDs() as $folderID) {
+            if (count(IPS_GetChildrenIDs($folderID)) === 0) {
+                IPS_DeleteInstance($folderID);
+            }
         }
     }
 

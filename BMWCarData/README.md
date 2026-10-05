@@ -11,6 +11,7 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 | Namen und Werte auf Deutsch anzeigen | Verständliche Namen, übersetzte Textwerte und Ja/Nein-Beschriftungen (Standard an). Aus = BMW-Rohdaten |
 | Neue Werte automatisch als Variablen anlegen | Jeder neue Datenpunkt aus dem Stream bekommt eine Variable |
 | Werte auswählen | Liste aller empfangenen Werte; Häkchen raus = Variable wird gelöscht und der Wert ignoriert. Neue Werte sind erst einmal sichtbar |
+| Erweitert → Themen-Ordner | Variablen in Dummy-Instanzen je Thema einsortieren (Standard an) |
 | Erweitert → Variablen automatisch sortieren | Ordnet die Variablen nach Themen (Standard an) |
 | Erweitert → Zeitpunkt der Messung | Legt zu jedem Wert eine Zeitpunkt-Variable an |
 | Erweitert → Verbindung prüfen alle | MQTT-Keep-Alive (Standard 60 Sekunden) |

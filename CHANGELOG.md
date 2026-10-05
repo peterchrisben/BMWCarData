@@ -2,6 +2,12 @@
 
 ## Version 1.0
 
+### Build 5 (05.10.2026)
+
+#### Neu
+- Themen-Ordner: Variablen werden in Dummy-Instanzen je Thema einsortiert (Batterie & Laden, Reichweite & Verbrauch, …); abschaltbar unter „Erweitert“, beim Umschalten bleiben IDs, Archiv und Verknüpfungen erhalten
+- Reifendruck in bar statt kPa (bei „Namen und Werte auf Deutsch“)
+
 ### Build 4 (05.10.2026)
 
 #### Neu

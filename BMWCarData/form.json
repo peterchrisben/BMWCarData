@@ -29,6 +29,7 @@
     },
     {
       "type": "ExpansionPanel", "caption": "Erweitert", "items": [
+        { "type": "CheckBox", "name": "GroupFolders", "caption": "Variablen in Themen-Ordner (Dummy-Instanzen) einsortieren" },
         { "type": "CheckBox", "name": "SortVariables", "caption": "Variablen automatisch nach Themen sortieren (Batterie & Laden, Reichweite, Fahrzeug, Position, Türen …)" },
         { "type": "CheckBox", "name": "ShowValueTime", "caption": "Zu jedem Wert zusätzlich den Zeitpunkt der Messung im Fahrzeug anlegen" },
         { "type": "NumberSpinner", "name": "KeepAlive", "caption": "Verbindung prüfen alle", "suffix": "Sekunden", "minimum": 30, "maximum": 300 }
