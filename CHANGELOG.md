@@ -2,6 +2,13 @@
 
 ## Version 1.0
 
+### Build 8 (06.10.2026)
+
+#### Geändert
+- **Werte auswählen** wieder mit „Änderungen übernehmen“ (orange Leiste), wie gewünscht – jetzt aber zuverlässig: Die gespeicherte Liste wird immer vollständig und in fester Reihenfolge (Thema, wichtige Werte zuerst, Schlüssel) mit der Anzeige gehalten; neue Werte von BMW werden automatisch ergänzt, die Häkchen bleiben erhalten.
+- Wieder angehakte Werte sind nach dem Übernehmen **sofort** da – mit dem zuletzt bekannten Wert. Ausgeblendete Werte werden im Hintergrund weiter mitgeschrieben (ohne Variable, ohne API-Abruf).
+- Auswahl aus Build 7 wird übernommen.
+
 ### Build 7 (06.10.2026)
 
 #### Behoben

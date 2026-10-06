@@ -1,77 +1,269 @@
 {
   "elements": [
-    { "type": "Label", "name": "Overview", "caption": "" },
     {
-      "type": "ExpansionPanel", "name": "SetupPanel", "caption": "Einrichtung", "expanded": true, "items": [
-        { "type": "Label", "caption": "1. Client ID holen: am PC https://www.bmw.de/de-de/mybmw/vehicle-overview öffnen → Fahrzeug → BMW CarData → „CarData Client erstellen“. Beide Schalter (CarData API, CarData Stream) mit ca. 30 s Abstand einschalten, unter „Datenstream konfigurieren“ alle Werte anhaken." },
-        { "type": "RowLayout", "items": [
-          { "type": "ValidationTextBox", "name": "ClientID", "caption": "Client ID", "width": "380px" },
-          { "type": "ValidationTextBox", "name": "VIN", "caption": "VIN (leer = automatisch)", "width": "220px" }
-        ]},
-        { "type": "Label", "caption": "2. „Änderungen übernehmen“ klicken, dann bei BMW anmelden:" },
-        { "type": "RowLayout", "items": [
-          { "type": "Button", "name": "LoginButton", "caption": "Bei BMW anmelden", "onClick": "BMWCD_StartLogin($id);" },
-          { "type": "Label", "name": "LoginState", "caption": "" }
-        ]},
-        { "type": "Label", "name": "LoginHint", "caption": "", "visible": false },
-        { "type": "ValidationTextBox", "name": "LoginLink", "caption": "Anmelde-Link (kopieren und im Browser öffnen)", "value": "", "visible": false, "width": "620px" },
-        { "type": "Label", "caption": "Kein Bereich „BMW CarData“ auf bmw.de? Dann ist die BMW ID nicht Hauptnutzer des Fahrzeugs (in der My-BMW-App prüfen)." }
-      ]
+      "type": "Label",
+      "name": "Overview",
+      "caption": ""
     },
     {
-      "type": "ExpansionPanel", "name": "DisplayPanel", "caption": "Anzeige", "items": [
-        { "type": "CheckBox", "name": "Translate", "caption": "Namen und Werte auf Deutsch (z. B. „Lädt nicht“ statt NOCHARGING, Reifendruck in bar)" },
-        { "type": "CheckBox", "name": "GroupFolders", "caption": "Variablen in Themen-Ordner einsortieren (Batterie & Laden, Reichweite, Fahrzeug, Position, Türen …)" },
-        { "type": "CheckBox", "name": "SortVariables", "caption": "Variablen automatisch sortieren (wichtige Werte zuerst)" },
-        { "type": "CheckBox", "name": "CreateVariables", "caption": "Neue Werte von BMW automatisch als Variable anlegen" },
-        { "type": "CheckBox", "name": "ShowValueTime", "caption": "Zu jedem Wert den Zeitpunkt der Messung im Fahrzeug anlegen" }
-      ]
-    },
-    {
-      "type": "ExpansionPanel", "name": "ConnectionPanel", "caption": "Verbindung", "items": [
-        { "type": "NumberSpinner", "name": "KeepAlive", "caption": "Verbindung prüfen alle", "suffix": "Sekunden", "minimum": 30, "maximum": 300 },
-        { "type": "RowLayout", "items": [
-          { "type": "Button", "caption": "Stream neu verbinden", "onClick": "BMWCD_Reconnect($id);" },
-          { "type": "Button", "caption": "VIN aus dem BMW-Konto holen", "onClick": "BMWCD_DetectVIN($id);" },
-          { "type": "Button", "caption": "Abmelden", "confirm": "Gespeicherte Anmeldung bei BMW wirklich löschen? Danach ist eine neue Anmeldung nötig.", "onClick": "BMWCD_Logout($id);" }
-        ]}
-      ]
-    }
-  ],
-  "actions": [
-    {
-      "type": "ExpansionPanel", "name": "ValuePanel", "caption": "Werte auswählen", "expanded": true, "items": [
-        { "type": "Label", "caption": "Häkchen raus = Variable wird sofort gelöscht und der Wert künftig ignoriert. Häkchen rein = Variable kommt mit dem nächsten Wert von BMW zurück. Am BMW-Datenstream musst du dafür nichts ändern." },
-        { "type": "RowLayout", "items": [
-          { "type": "Button", "caption": "Alle anzeigen", "onClick": "BMWCD_SelectAllValues($id, true);" },
-          { "type": "Button", "caption": "Alle ausblenden", "confirm": "Wirklich alle Wert-Variablen löschen? Sie kommen erst zurück, wenn du sie wieder anhakst und BMW einen neuen Wert schickt.", "onClick": "BMWCD_SelectAllValues($id, false);" }
-        ]},
+      "type": "ExpansionPanel",
+      "name": "SetupPanel",
+      "caption": "Einrichtung",
+      "expanded": true,
+      "items": [
         {
-          "type": "List", "name": "ValueList", "caption": "", "rowCount": 15, "add": false, "delete": false,
-          "onEdit": "BMWCD_SetValueVisible($id, $ValueList['Descriptor'], $ValueList['Show']);",
+          "type": "Label",
+          "caption": "1. Client ID holen: am PC https://www.bmw.de/de-de/mybmw/vehicle-overview öffnen → Fahrzeug → BMW CarData → „CarData Client erstellen“. Beide Schalter (CarData API, CarData Stream) mit ca. 30 s Abstand einschalten, unter „Datenstream konfigurieren“ alle Werte anhaken."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "ValidationTextBox",
+              "name": "ClientID",
+              "caption": "Client ID",
+              "width": "380px"
+            },
+            {
+              "type": "ValidationTextBox",
+              "name": "VIN",
+              "caption": "VIN (leer = automatisch)",
+              "width": "220px"
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "caption": "2. „Änderungen übernehmen“ klicken, dann bei BMW anmelden:"
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Button",
+              "name": "LoginButton",
+              "caption": "Bei BMW anmelden",
+              "onClick": "BMWCD_StartLogin($id);"
+            },
+            {
+              "type": "Label",
+              "name": "LoginState",
+              "caption": ""
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "name": "LoginHint",
+          "caption": "",
+          "visible": false
+        },
+        {
+          "type": "ValidationTextBox",
+          "name": "LoginLink",
+          "caption": "Anmelde-Link (kopieren und im Browser öffnen)",
+          "value": "",
+          "visible": false,
+          "width": "620px"
+        },
+        {
+          "type": "Label",
+          "caption": "Kein Bereich „BMW CarData“ auf bmw.de? Dann ist die BMW ID nicht Hauptnutzer des Fahrzeugs (in der My-BMW-App prüfen)."
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "name": "ValuePanel",
+      "caption": "Werte auswählen",
+      "expanded": true,
+      "items": [
+        {
+          "type": "Label",
+          "caption": "Häkchen raus und „Änderungen übernehmen“ = Variable wird gelöscht und der Wert ignoriert. Häkchen rein = Variable kommt sofort mit dem zuletzt bekannten Wert zurück (sonst mit dem nächsten Wert von BMW). Am BMW-Datenstream musst du nichts ändern."
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Button",
+              "caption": "Alle anhaken",
+              "onClick": "BMWCD_SelectAllValues($id, true);"
+            },
+            {
+              "type": "Button",
+              "caption": "Alle Häkchen entfernen",
+              "onClick": "BMWCD_SelectAllValues($id, false);"
+            }
+          ]
+        },
+        {
+          "type": "List",
+          "name": "ValueSelection",
+          "caption": "",
+          "rowCount": 15,
+          "add": false,
+          "delete": false,
           "columns": [
-            { "caption": "Anzeigen", "name": "Show", "width": "100px", "add": true, "edit": { "type": "CheckBox" } },
-            { "caption": "Thema", "name": "Group", "width": "200px", "add": "" },
-            { "caption": "Name", "name": "Name", "width": "320px", "add": "" },
-            { "caption": "Aktueller Wert", "name": "Value", "width": "200px", "add": "" },
-            { "caption": "BMW-Schlüssel", "name": "Descriptor", "width": "auto", "add": "" }
+            {
+              "caption": "Anzeigen",
+              "name": "Show",
+              "width": "100px",
+              "add": true,
+              "edit": {
+                "type": "CheckBox"
+              }
+            },
+            {
+              "caption": "Thema",
+              "name": "Group",
+              "width": "200px",
+              "add": ""
+            },
+            {
+              "caption": "Name",
+              "name": "Name",
+              "width": "320px",
+              "add": ""
+            },
+            {
+              "caption": "Aktueller Wert",
+              "name": "Value",
+              "width": "200px",
+              "add": ""
+            },
+            {
+              "caption": "BMW-Schlüssel",
+              "name": "Descriptor",
+              "width": "auto",
+              "add": "",
+              "save": true
+            }
           ],
           "values": []
         }
       ]
     },
-    { "type": "RowLayout", "items": [
-      { "type": "Button", "caption": "Aktuelle Werte jetzt abrufen", "onClick": "BMWCD_FetchCurrentValues($id);" },
-      { "type": "Label", "name": "ApiResult", "caption": "" }
-    ]},
-    { "type": "Label", "caption": "Der Stream liefert nur Änderungen. Der Abruf holt einmalig die wichtigsten Werte über die CarData-API (BMW erlaubt 50 Abrufe pro Tag)." }
+    {
+      "type": "ExpansionPanel",
+      "name": "DisplayPanel",
+      "caption": "Anzeige",
+      "items": [
+        {
+          "type": "CheckBox",
+          "name": "Translate",
+          "caption": "Namen und Werte auf Deutsch (z. B. „Lädt nicht“ statt NOCHARGING, Reifendruck in bar)"
+        },
+        {
+          "type": "CheckBox",
+          "name": "GroupFolders",
+          "caption": "Variablen in Themen-Ordner einsortieren (Batterie & Laden, Reichweite, Fahrzeug, Position, Türen …)"
+        },
+        {
+          "type": "CheckBox",
+          "name": "SortVariables",
+          "caption": "Variablen automatisch sortieren (wichtige Werte zuerst)"
+        },
+        {
+          "type": "CheckBox",
+          "name": "CreateVariables",
+          "caption": "Neue Werte von BMW automatisch als Variable anlegen"
+        },
+        {
+          "type": "CheckBox",
+          "name": "ShowValueTime",
+          "caption": "Zu jedem Wert den Zeitpunkt der Messung im Fahrzeug anlegen"
+        }
+      ]
+    },
+    {
+      "type": "ExpansionPanel",
+      "name": "ConnectionPanel",
+      "caption": "Verbindung",
+      "items": [
+        {
+          "type": "NumberSpinner",
+          "name": "KeepAlive",
+          "caption": "Verbindung prüfen alle",
+          "suffix": "Sekunden",
+          "minimum": 30,
+          "maximum": 300
+        },
+        {
+          "type": "RowLayout",
+          "items": [
+            {
+              "type": "Button",
+              "caption": "Stream neu verbinden",
+              "onClick": "BMWCD_Reconnect($id);"
+            },
+            {
+              "type": "Button",
+              "caption": "VIN aus dem BMW-Konto holen",
+              "onClick": "BMWCD_DetectVIN($id);"
+            },
+            {
+              "type": "Button",
+              "caption": "Abmelden",
+              "confirm": "Gespeicherte Anmeldung bei BMW wirklich löschen? Danach ist eine neue Anmeldung nötig.",
+              "onClick": "BMWCD_Logout($id);"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "type": "RowLayout",
+      "items": [
+        {
+          "type": "Button",
+          "caption": "Aktuelle Werte jetzt abrufen",
+          "onClick": "BMWCD_FetchCurrentValues($id);"
+        },
+        {
+          "type": "Label",
+          "name": "ApiResult",
+          "caption": ""
+        }
+      ]
+    },
+    {
+      "type": "Label",
+      "caption": "Der Stream liefert nur Änderungen. Der Abruf holt einmalig die wichtigsten Werte über die CarData-API (BMW erlaubt 50 Abrufe pro Tag)."
+    }
   ],
   "status": [
-    { "code": 102, "icon": "active", "caption": "Angemeldet" },
-    { "code": 104, "icon": "inactive", "caption": "Bitte Client ID eintragen" },
-    { "code": 201, "icon": "inactive", "caption": "Bitte unter „Einrichtung“ bei BMW anmelden" },
-    { "code": 202, "icon": "error", "caption": "Anmeldung abgelaufen – bitte neu bei BMW anmelden" },
-    { "code": 203, "icon": "error", "caption": "BMW lehnt die Stream-Verbindung ab – ist „CarData Stream“ im BMW-Portal eingeschaltet?" },
-    { "code": 204, "icon": "inactive", "caption": "Warte auf Bestätigung der Anmeldung im Browser" }
+    {
+      "code": 102,
+      "icon": "active",
+      "caption": "Angemeldet"
+    },
+    {
+      "code": 104,
+      "icon": "inactive",
+      "caption": "Bitte Client ID eintragen"
+    },
+    {
+      "code": 201,
+      "icon": "inactive",
+      "caption": "Bitte unter „Einrichtung“ bei BMW anmelden"
+    },
+    {
+      "code": 202,
+      "icon": "error",
+      "caption": "Anmeldung abgelaufen – bitte neu bei BMW anmelden"
+    },
+    {
+      "code": 203,
+      "icon": "error",
+      "caption": "BMW lehnt die Stream-Verbindung ab – ist „CarData Stream“ im BMW-Portal eingeschaltet?"
+    },
+    {
+      "code": 204,
+      "icon": "inactive",
+      "caption": "Warte auf Bestätigung der Anmeldung im Browser"
+    }
   ]
 }

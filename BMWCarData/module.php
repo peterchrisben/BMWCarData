@@ -60,10 +60,12 @@ class BMWCarData extends IPSModule
         $this->RegisterAttributeString('AutoNames', '{}');
         $this->RegisterAttributeString('Meta', '{}');
         $this->RegisterAttributeString('HiddenValues', '');
+        $this->RegisterAttributeString('Stash', '{}');
 
         $this->RegisterTimer('TokenRefresh', 0, 'BMWCD_RefreshTokens($_IPS[\'TARGET\']);');
         $this->RegisterTimer('LoginPoll', 0, 'BMWCD_PollLogin($_IPS[\'TARGET\']);');
         $this->RegisterTimer('KeepAlive', 0, 'BMWCD_KeepAlive($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('SyncSelection', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'SyncSelection\', \'\');');
 
         $this->RequireParent(self::CLIENT_SOCKET);
     }
@@ -92,8 +94,13 @@ class BMWCarData extends IPSModule
             'SUFFIX'       => ' von ' . self::API_DAY_LIMIT,
             'DIGITS'       => 0
         ], 3);
+        $this->SetTimerInterval('SyncSelection', 0);
+        if ($this->SyncValueSelection()) {
+            return;   // Liste wurde ergänzt – ApplyChanges läuft dadurch erneut
+        }
         $this->UpdateApiVariable();
         $this->RemoveHiddenVariables();
+        $this->RestoreShownVariables();
         $this->ArrangeGroupFolders();
         $this->ApplyTranslation();
         $this->SortValueVariables();
@@ -223,7 +230,7 @@ class BMWCarData extends IPSModule
                         : 'Werte auswählen (' . $shown . ' von ' . count($rows) . ' angezeigt)';
                     $item['expanded'] = $loggedIn && count($rows) > 0;
                     break;
-                case 'ValueList':
+                case 'ValueSelection':
                     $item['values'] = $rows;
                     break;
             }
@@ -280,48 +287,22 @@ class BMWCarData extends IPSModule
         return implode('  ·  ', $parts);
     }
 
-    /** Einen Wert anzeigen (true) oder ausblenden (false) – wirkt sofort. Wird von der Liste „Werte auswählen“ aufgerufen. */
-    public function SetValueVisible(string $descriptor, bool $show): bool
-    {
-        $hidden = $this->HiddenDescriptors();
-        if ($show) {
-            unset($hidden[$descriptor]);
-        } else {
-            $hidden[$descriptor] = true;
-        }
-        $this->WriteAttributeString('HiddenValues', json_encode(array_keys($hidden)));
-        if (!$show) {
-            $ident = BMWCarDataDescriptors::Ident($descriptor);
-            $this->DeleteVar($ident);
-            $this->DeleteVar($ident . '_T');
-            $this->ArrangeGroupFolders();   // leere Ordner entfernen
-        }
-        $this->SendDebug('Auswahl', $descriptor . ($show ? ' angezeigt' : ' ausgeblendet'), 0);
-        $this->RefreshValuePanel();
-        return true;
-    }
-
-    /** Alle Werte anzeigen (true) oder ausblenden (false) – wirkt sofort. */
+    /** Alle Häkchen in der Liste „Werte auswählen“ setzen (true) oder entfernen (false). Wirksam nach „Änderungen übernehmen“. */
     public function SelectAllValues(bool $show): void
     {
-        $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
-        if ($show) {
-            $this->WriteAttributeString('HiddenValues', '[]');
-        } else {
-            $this->WriteAttributeString('HiddenValues', json_encode(array_values($known)));
-            $this->RemoveHiddenVariables();
-            $this->ArrangeGroupFolders();
-        }
-        $this->RefreshValuePanel();
+        $this->UpdateFormField('ValueSelection', 'values', json_encode($this->BuildValueRows($show)));
     }
 
-    private function RefreshValuePanel(): void
+    public function RequestAction($Ident, $Value)
     {
-        $rows = $this->BuildValueRows(null);
-        $shown = count(array_filter($rows, fn($r) => $r['Show']));
-        $this->UpdateFormField('ValueList', 'values', json_encode($rows));
-        $this->UpdateFormField('ValuePanel', 'caption', 'Werte auswählen (' . $shown . ' von ' . count($rows) . ' angezeigt)');
-        $this->UpdateFormField('Overview', 'caption', $this->OverviewText());
+        switch ($Ident) {
+            case 'SyncSelection':
+                $this->SetTimerInterval('SyncSelection', 0);
+                $this->SyncValueSelection();
+                break;
+            default:
+                throw new Exception('Ungültiger Ident: ' . $Ident);
+        }
     }
 
     // ================================================================ Anmeldung (Device Code Flow)
@@ -844,7 +825,7 @@ class BMWCarData extends IPSModule
     // ================================================================ intern: Werte → Variablen
 
     /** Verarbeitet {Schlüssel: {value, unit, timestamp}} und gibt die Anzahl verarbeiteter Werte zurück. */
-    private function ProcessValues(array $values): int
+    private function ProcessValues(array $values, bool $live = true): int
     {
         $create = $this->ReadPropertyBoolean('CreateVariables');
         $showTime = $this->ReadPropertyBoolean('ShowValueTime');
@@ -867,6 +848,7 @@ class BMWCarData extends IPSModule
             $ident = BMWCarDataDescriptors::Ident($descriptor);
 
             if (isset($hidden[$descriptor])) {
+                $this->StashValue($descriptor, $value, $unit);   // aktuell halten, falls wieder angezeigt
                 continue;   // vom Benutzer abgewählt
             }
             if (!in_array($descriptor, $known, true)) {
@@ -909,11 +891,12 @@ class BMWCarData extends IPSModule
 
         if ($knownChanged) {
             $this->WriteAttributeString('Descriptors', json_encode($known));
+            $this->SetTimerInterval('SyncSelection', 5000);   // neue Werte in die Auswahlliste aufnehmen
         }
         if ($created) {
             $this->SortValueVariables();
         }
-        if ($count > 0) {
+        if ($count > 0 && $live) {
             $this->SetValue('LastMessage', time());
         }
         return $count;
@@ -968,29 +951,127 @@ class BMWCarData extends IPSModule
         }
     }
 
-    /** Abgewählte Datenpunkte als Set [Schlüssel => true] */
+    /** Abgewählte Datenpunkte als Set [Schlüssel => true] – aus der Liste „Werte auswählen“ */
     private function HiddenDescriptors(): array
     {
-        $stored = $this->ReadAttributeString('HiddenValues');
-        if ($stored === '') {
-            // Übernahme aus Build 3–6 (damals in der Eigenschaft „ValueSelection“ gespeichert)
-            $list = [];
-            foreach ((array) json_decode($this->ReadPropertyString('ValueSelection'), true) as $row) {
-                if (is_array($row) && isset($row['Descriptor']) && empty($row['Show'])) {
-                    $list[] = (string) $row['Descriptor'];
-                }
+        $hidden = [];
+        foreach ((array) json_decode($this->ReadPropertyString('ValueSelection'), true) as $row) {
+            if (is_array($row) && isset($row['Descriptor']) && empty($row['Show'])) {
+                $hidden[(string) $row['Descriptor']] = true;
             }
-            $this->WriteAttributeString('HiddenValues', json_encode($list));
-            $stored = json_encode($list);
         }
-        return array_fill_keys((array) json_decode($stored, true), true);
+        // Build 7 hat die Auswahl im Attribut gespeichert – einmalig übernehmen
+        $old = $this->ReadAttributeString('HiddenValues');
+        if ($old !== '' && $old !== '[]') {
+            foreach ((array) json_decode($old, true) as $descriptor) {
+                $hidden[(string) $descriptor] = true;
+            }
+        }
+        return $hidden;
+    }
+
+    /** Reihenfolge der Auswahlliste: Thema, dann wichtige Werte zuerst, dann Schlüssel (unabhängig von Variablennamen) */
+    private function SortedDescriptors(array $descriptors): array
+    {
+        $groupOrder = array_flip(array_keys(BMWCarDataDescriptors::GROUPS));
+        usort($descriptors, function (string $a, string $b) use ($groupOrder): int {
+            $ka = [$groupOrder[BMWCarDataDescriptors::Group($a)], BMWCarDataDescriptors::Rank($a) ?? 100000, $a];
+            $kb = [$groupOrder[BMWCarDataDescriptors::Group($b)], BMWCarDataDescriptors::Rank($b) ?? 100000, $b];
+            return $ka <=> $kb;
+        });
+        return $descriptors;
+    }
+
+    /**
+     * Hält die gespeicherte Liste „Werte auswählen“ vollständig und in fester Reihenfolge.
+     * Symcon ordnet gespeicherte Zeilen und angezeigte Spalten nach Zeilennummer zu – deshalb muss die
+     * gespeicherte Liste immer genau dieselben Zeilen in derselben Reihenfolge haben wie die Anzeige.
+     * Gibt true zurück, wenn die Liste geändert wurde (dann läuft ApplyChanges erneut).
+     */
+    private function SyncValueSelection(): bool
+    {
+        $wanted = [];
+        foreach ($this->BuildValueRows(null) as $row) {
+            $wanted[] = ['Show' => $row['Show'], 'Descriptor' => $row['Descriptor']];
+        }
+        $current = (array) json_decode($this->ReadPropertyString('ValueSelection'), true);
+        $currentClean = array_map(fn($r) => ['Show' => (bool) ($r['Show'] ?? true), 'Descriptor' => (string) ($r['Descriptor'] ?? '')], $current);
+        $migrated = $this->ReadAttributeString('HiddenValues') !== '' && $this->ReadAttributeString('HiddenValues') !== '[]';
+        if ($currentClean === $wanted && !$migrated) {
+            return false;
+        }
+        $this->WriteAttributeString('HiddenValues', '[]');
+        IPS_SetProperty($this->InstanceID, 'ValueSelection', json_encode($wanted));
+        IPS_ApplyChanges($this->InstanceID);
+        return true;
+    }
+
+    /** Letzten Wert eines ausgeblendeten Datenpunkts merken (nur schreiben, wenn er sich ändert) */
+    private function StashValue(string $descriptor, $value, ?string $unit): void
+    {
+        if (is_array($value) || (is_string($value) && strlen($value) > 500)) {
+            return;
+        }
+        $stash = json_decode($this->ReadAttributeString('Stash'), true) ?: [];
+        $entry = ['v' => $value, 'u' => $unit ?? ($stash[$descriptor]['u'] ?? null)];
+        if (($stash[$descriptor] ?? null) !== $entry) {
+            $stash[$descriptor] = $entry;
+            $this->WriteAttributeString('Stash', json_encode($stash));
+        }
+    }
+
+    /** Rohwert einer vorhandenen Variable (vor dem Löschen merken) */
+    private function RawValueOf(string $descriptor, int $varID)
+    {
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        if (isset($meta[$descriptor]['r'])) {
+            return $meta[$descriptor]['r'];
+        }
+        if (isset($meta[$descriptor]['v'])) {
+            return $meta[$descriptor]['v'];
+        }
+        $value = GetValue($varID);
+        if (is_float($value) && ($meta[$descriptor]['n'] ?? '') === 'i') {
+            $value = (int) round($value);
+        }
+        return $value;
+    }
+
+    /** Wieder angehakte Werte sofort mit dem zuletzt bekannten Wert anlegen */
+    private function RestoreShownVariables(): void
+    {
+        $stash = json_decode($this->ReadAttributeString('Stash'), true) ?: [];
+        if (count($stash) === 0) {
+            return;
+        }
+        $hidden = $this->HiddenDescriptors();
+        $restore = [];
+        foreach ($stash as $descriptor => $entry) {
+            if (isset($hidden[$descriptor])) {
+                continue;
+            }
+            if (!$this->VarID(BMWCarDataDescriptors::Ident($descriptor))) {
+                $restore[$descriptor] = ['value' => $entry['v'], 'unit' => $entry['u'] ?? null];
+            }
+            unset($stash[$descriptor]);
+        }
+        $this->WriteAttributeString('Stash', json_encode($stash));
+        if (count($restore) > 0) {
+            $this->SendDebug('Auswahl', count($restore) . ' Werte wieder angezeigt', 0);
+            $this->ProcessValues($restore, false);
+        }
     }
 
     /** Variablen abgewählter Werte entfernen */
     private function RemoveHiddenVariables(): void
     {
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
         foreach (array_keys($this->HiddenDescriptors()) as $descriptor) {
             $ident = BMWCarDataDescriptors::Ident($descriptor);
+            $varID = $this->VarID($ident);
+            if ($varID) {
+                $this->StashValue($descriptor, $this->RawValueOf($descriptor, $varID), $meta[$descriptor]['u'] ?? null);
+            }
             foreach ([$ident, $ident . '_T'] as $id) {
                 $this->DeleteVar($id);
             }
@@ -1004,9 +1085,8 @@ class BMWCarData extends IPSModule
         $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
         // auch abgewählte Werte aufführen, falls sie (noch) nicht in der Liste der empfangenen stehen
         $known = array_values(array_unique(array_merge($known, array_keys($hidden))));
-        $groupOrder = array_flip(array_keys(BMWCarDataDescriptors::GROUPS));
         $rows = [];
-        foreach ($known as $descriptor) {
+        foreach ($this->SortedDescriptors($known) as $descriptor) {
             $group = BMWCarDataDescriptors::Group($descriptor);
             $varID = $this->VarID(BMWCarDataDescriptors::Ident($descriptor));
             $rows[] = [
@@ -1014,15 +1094,9 @@ class BMWCarData extends IPSModule
                 'Group'      => BMWCarDataDescriptors::GROUPS[$group],
                 'Name'       => $varID ? IPS_GetName($varID) : BMWCarDataDescriptors::Name($descriptor),
                 'Value'      => $varID ? GetValueFormatted($varID) : '–',
-                'Descriptor' => $descriptor,
-                'sortGroup'  => $groupOrder[$group]
+                'Descriptor' => $descriptor
             ];
         }
-        usort($rows, fn($a, $b) => [$a['sortGroup'], $a['Name']] <=> [$b['sortGroup'], $b['Name']]);
-        foreach ($rows as &$row) {
-            unset($row['sortGroup']);
-        }
-        unset($row);
         return $rows;
     }
 
