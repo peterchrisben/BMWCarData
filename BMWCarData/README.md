@@ -11,6 +11,7 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 | Namen und Werte auf Deutsch anzeigen | Verständliche Namen, übersetzte Textwerte und Ja/Nein-Beschriftungen (Standard an). Aus = BMW-Rohdaten |
 | Neue Werte automatisch als Variablen anlegen | Jeder neue Datenpunkt aus dem Stream bekommt eine Variable |
 | Werte auswählen | Liste aller empfangenen Werte; Häkchen raus + „Änderungen übernehmen“ = Variable wird gelöscht und der Wert ignoriert. Häkchen rein = Variable sofort zurück mit letztem Wert. Neue Werte sind erst einmal sichtbar |
+| Abruf über die API | Automatisch nach Fahrtende, bei Ladebeginn/-ende und alle x Stunden (Standard 2) alle angezeigten Werte holen |
 | Anzeige → Themen-Ordner | Variablen in Dummy-Instanzen je Thema einsortieren (Standard an) |
 | Anzeige → Variablen automatisch sortieren | Ordnet die Variablen nach Themen (Standard an) |
 | Anzeige → Zeitpunkt der Messung | Legt zu jedem Wert eine Zeitpunkt-Variable an |
@@ -21,7 +22,8 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 | Variable | Bedeutung |
 |---|---|
 | Stream verbunden | Verbindung zum BMW-Stream steht |
-| Letzte Daten | Zeitpunkt der letzten empfangenen Werte |
+| Letzte Daten | Zeitpunkt der letzten Werte aus dem Stream |
 | API-Abrufe heute übrig | Verbleibende API-Abrufe des Tages (von 50); Stream-Daten zählen nicht |
+| Letzter API-Abruf | Zeitpunkt des letzten Abrufs über die API |
 
 Alle weiteren Variablen entstehen automatisch, sobald BMW den jeweiligen Wert sendet.

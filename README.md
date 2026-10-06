@@ -1,6 +1,6 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 9)
+Aktuelle Version: 1.0 (Build 10)
 
 Fahrzeugdaten von BMW (und MINI) **live** in IP-Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
@@ -79,7 +79,12 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 
 ## Gut zu wissen
 
-- BMW schickt nur **Änderungen**. Ein parkendes Auto sendet wenig.
+- BMW schickt über den Stream nur **Änderungen**, und das je nach Fahrzeug sehr unterschiedlich: Position, Reichweite oder Türen kommen oft live, andere Werte (z. B. Kilometerstand, Ladestand) teils nur selten oder gar nicht. Ein parkendes Auto sendet wenig. Deshalb holt das Modul zusätzlich **automatisch über die API** alle angezeigten Werte (Bereich „Abruf über die API“):
+  - nach **Fahrtende** (Fahrzeug steht / Zündung aus), höchstens alle 10 Minuten,
+  - bei **Ladebeginn und Ladeende**,
+  - und **regelmäßig** alle 2 Stunden (einstellbar, 0 = aus).
+  Jeder Abruf kostet 1 der 50 API-Abrufe pro Tag; 10 bleiben immer als Reserve für „Aktuelle Werte jetzt abrufen“.
+- In der Liste „Werte auswählen“ zeigt die Spalte **„Zuletzt vom Stream“**, wann BMW einen Wert zuletzt live geschickt hat. So siehst du, welche Werte dein Auto streamt und welche nur über die API kommen. Hinweis: Im Objektbaum zeigt Symcon bei jeder Variable die letzte **Änderung** – kommt derselbe Wert erneut, bleibt dort das alte Datum stehen.
 - Das Tageslimit von 50 gilt nur für die **API** (Button „Aktuelle Werte jetzt abrufen“, VIN-Ermittlung). Daten aus dem **Stream** zählen nicht dazu. Der Zähler im Modul beginnt um Mitternacht neu. Nutzen andere Programme dieselbe BMW ID für API-Abrufe, zählt BMW diese mit – meldet BMW „Limit erreicht“, setzt das Modul den Zähler auf 0.
 - Die Anmeldung bleibt gültig, solange Symcon die Tokens regelmäßig erneuert. War Symcon länger aus (ca. 2 Wochen), einfach neu anmelden.
 - Pro CarData Client ist nur **eine** Stream-Verbindung sinnvoll. Wer den Stream parallel z. B. in Home Assistant nutzt, legt dafür einen eigenen Client an.

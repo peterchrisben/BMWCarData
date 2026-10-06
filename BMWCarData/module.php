@@ -46,6 +46,9 @@ class BMWCarData extends IPSModule
         $this->RegisterPropertyBoolean('SortVariables', true);
         $this->RegisterPropertyBoolean('GroupFolders', true);
         $this->RegisterPropertyString('ValueSelection', '[]');
+        $this->RegisterPropertyBoolean('FetchTripEnd', true);
+        $this->RegisterPropertyBoolean('FetchCharging', true);
+        $this->RegisterPropertyInteger('FetchHours', 2);
         $this->RegisterPropertyInteger('KeepAlive', 60);
 
         $this->RegisterAttributeString('AccessToken', '');
@@ -62,10 +65,14 @@ class BMWCarData extends IPSModule
         $this->RegisterAttributeString('HiddenValues', '');
         $this->RegisterAttributeString('Stash', '{}');
         $this->RegisterAttributeString('ApiTried', '{}');
+        $this->RegisterAttributeString('ContainerSig', '');
+        $this->RegisterAttributeInteger('LastAutoFetch', 0);
 
         $this->RegisterTimer('TokenRefresh', 0, 'BMWCD_RefreshTokens($_IPS[\'TARGET\']);');
         $this->RegisterTimer('LoginPoll', 0, 'BMWCD_PollLogin($_IPS[\'TARGET\']);');
         $this->RegisterTimer('KeepAlive', 0, 'BMWCD_KeepAlive($_IPS[\'TARGET\']);');
+        $this->RegisterTimer('AutoFetch', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'AutoFetch\', \'regelmäßig\');');
+        $this->RegisterTimer('EventFetch', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'AutoFetch\', \'Ereignis\');');
         $this->RegisterTimer('SyncSelection', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'SyncSelection\', \'\');');
 
         $this->RequireParent(self::CLIENT_SOCKET);
@@ -95,6 +102,7 @@ class BMWCarData extends IPSModule
             'SUFFIX'       => ' von ' . self::API_DAY_LIMIT,
             'DIGITS'       => 0
         ], 3);
+        $this->RegisterVariableInteger('LastApiFetch', 'Letzter API-Abruf', '~UnixTimestamp', 4);
         $this->SetTimerInterval('SyncSelection', 0);
         if ($this->SyncValueSelection()) {
             return;   // Liste wurde ergänzt – ApplyChanges läuft dadurch erneut
@@ -132,6 +140,7 @@ class BMWCarData extends IPSModule
         $this->SetStatusIfChanged(102);
         $this->ScheduleTokenRefresh();
         $this->SetTimerInterval('KeepAlive', max(10, intdiv($this->ReadPropertyInteger('KeepAlive'), 2)) * 1000);
+        $this->SetTimerInterval('AutoFetch', $this->ReadPropertyInteger('FetchHours') > 0 ? 5 * 60 * 1000 : 0);
 
         // Abgelaufenes Token zuerst erneuern, sonst Socket öffnen
         if ($this->ReadAttributeInteger('TokenExpires') - 120 < time()) {
@@ -283,7 +292,9 @@ class BMWCarData extends IPSModule
             $parts[] = GetValueFormatted($id);
         }
         $last = @$this->GetIDForIdent('LastMessage') ? (int) $this->GetValue('LastMessage') : 0;
-        $parts[] = 'letzte Daten ' . ($last > 0 ? date('d.m. H:i', $last) : 'noch keine');
+        $parts[] = 'Stream zuletzt ' . ($last > 0 ? date('d.m. H:i', $last) : 'noch nie');
+        $api = @$this->GetIDForIdent('LastApiFetch') ? (int) $this->GetValue('LastApiFetch') : 0;
+        $parts[] = 'API zuletzt ' . ($api > 0 ? date('d.m. H:i', $api) : 'noch nie');
         $parts[] = 'API heute noch ' . $this->ApiCallsLeft();
         return implode('  ·  ', $parts);
     }
@@ -300,6 +311,12 @@ class BMWCarData extends IPSModule
             case 'SyncSelection':
                 $this->SetTimerInterval('SyncSelection', 0);
                 $this->SyncValueSelection();
+                break;
+            case 'AutoFetch':
+                if ((string) $Value === 'Ereignis') {
+                    $this->SetTimerInterval('EventFetch', 0);
+                }
+                $this->AutoFetch((string) $Value);
                 break;
             default:
                 throw new Exception('Ungültiger Ident: ' . $Ident);
@@ -575,28 +592,90 @@ class BMWCarData extends IPSModule
     /** Ruft die aktuellen Werte einmalig über die CarData-API ab (zählt gegen 50 Abrufe/Tag). */
     public function FetchCurrentValues(): bool
     {
+        $count = $this->FetchAll('von Hand');
+        if ($count < 0) {
+            return false;
+        }
+        $this->UpdateFormField('ApiResult', 'caption', $count . ' Werte abgerufen. Heute noch ' . $this->ApiCallsLeft() . ' API-Abrufe frei.');
+        return true;
+    }
+
+    /** Alle angezeigten Werte über die API holen. Rückgabe: Anzahl Werte, -1 bei Fehler. */
+    private function FetchAll(string $reason): int
+    {
         $vin = trim($this->ReadPropertyString('VIN'));
         if ($vin === '' || !$this->EnsureAccessToken()) {
             $this->UpdateFormField('ApiResult', 'caption', 'Abruf nicht möglich: nicht angemeldet oder keine VIN.');
-            return false;
+            return -1;
         }
         $containerID = $this->EnsureContainer();
         if ($containerID === '') {
             $this->UpdateFormField('ApiResult', 'caption', 'Abruf nicht möglich: Daten-Container konnte nicht angelegt werden (siehe Debug).');
-            return false;
+            return -1;
         }
         [$code, $data] = $this->ApiRequest('GET', '/customers/vehicles/' . rawurlencode($vin) . '/telematicData?containerId=' . rawurlencode($containerID));
         if ($code === 404 || ($code === 400 && strpos(json_encode($data), 'CU-105') !== false)) {
             $this->WriteAttributeString('ContainerID', '');   // Container ungültig → beim nächsten Mal neu anlegen
+            $this->WriteAttributeString('ContainerSig', '');
         }
         if ($code !== 200 || !is_array($data)) {
             $this->UpdateFormField('ApiResult', 'caption', 'Abruf fehlgeschlagen (HTTP ' . $code . '). ' . $this->ErrorText($data));
-            return false;
+            return -1;
         }
         $values = $data['telematicData'] ?? ($data['data'] ?? []);
-        $count = is_array($values) ? $this->ProcessValues($values) : 0;
-        $this->UpdateFormField('ApiResult', 'caption', $count . ' Werte abgerufen. Heute noch ' . $this->ApiCallsLeft() . ' API-Abrufe frei.');
-        return true;
+        $count = is_array($values) ? $this->ProcessValues($values, false) : 0;
+        $this->SetValue('LastApiFetch', time());
+        $this->SendDebug('API', 'Abruf (' . $reason . '): ' . $count . ' Werte', 0);
+        return $count;
+    }
+
+    /** Automatischer Abruf: nach Fahrtende/Laden (Ereignis) oder regelmäßig. Hält 10 Abrufe Reserve. */
+    private function AutoFetch(string $reason): void
+    {
+        if ($this->ReadAttributeString('RefreshToken') === '' || $this->ApiCallsLeft() <= 10) {
+            return;
+        }
+        $last = max($this->ReadAttributeInteger('LastAutoFetch'), @$this->GetIDForIdent('LastApiFetch') ? (int) $this->GetValue('LastApiFetch') : 0);
+        if ($reason === 'regelmäßig') {
+            $hours = $this->ReadPropertyInteger('FetchHours');
+            if ($hours <= 0 || time() - $last < $hours * 3600) {
+                return;
+            }
+        } elseif (time() - $last < 10 * 60) {
+            return;   // höchstens alle 10 Minuten nach Ereignissen
+        }
+        $this->WriteAttributeInteger('LastAutoFetch', time());
+        $this->FetchAll($reason);
+    }
+
+    /** Ereignisse im Stream, nach denen BMW frische Werte über die API bereithält (Fahrtende, Laden beginnt/endet) */
+    private function CheckFetchEvents(string $descriptor, $value): void
+    {
+        $watch = ['vehicle.isMoving', 'vehicle.drivetrain.engine.isActive', 'vehicle.drivetrain.engine.isIgnitionOn', 'vehicle.drivetrain.electricEngine.charging.status'];
+        if (!in_array($descriptor, $watch, true)) {
+            return;
+        }
+        $prev = json_decode($this->GetBuffer('Prev'), true) ?: [];
+        $old = $prev[$descriptor] ?? null;
+        $prev[$descriptor] = $value;
+        $this->SetBuffer('Prev', json_encode($prev));
+        if ($old === null || $old === $value) {
+            return;
+        }
+        $event = '';
+        if ($this->ReadPropertyBoolean('FetchTripEnd') && $descriptor !== 'vehicle.drivetrain.electricEngine.charging.status'
+            && $value === false && $old === true) {
+            $event = 'Fahrtende';
+        }
+        if ($this->ReadPropertyBoolean('FetchCharging') && $descriptor === 'vehicle.drivetrain.electricEngine.charging.status'
+            && ($value === 'CHARGINGACTIVE' || $old === 'CHARGINGACTIVE')) {
+            $event = $value === 'CHARGINGACTIVE' ? 'Laden gestartet' : 'Laden beendet';
+        }
+        if ($event !== '') {
+            // eine Minute warten, bis BMW die neuen Werte bereithält
+            $this->SendDebug('API', $event . ' → Abruf in 60 s', 0);
+            $this->SetTimerInterval('EventFetch', 60 * 1000);
+        }
     }
 
     /** Liest die Fahrzeuge des Kontos und trägt die erste VIN ein (1 API-Abruf). */
@@ -829,6 +908,7 @@ class BMWCarData extends IPSModule
         $created = false;
         $hidden = $this->HiddenDescriptors();
         $count = 0;
+        $seen = json_decode($this->GetBuffer('Seen'), true) ?: [];
 
         foreach ($values as $descriptor => $entry) {
             $descriptor = (string) $descriptor;
@@ -858,6 +938,10 @@ class BMWCarData extends IPSModule
                 }
                 $this->CreateValueVariable($ident, $descriptor, $value, $unit);
                 $created = true;
+            }
+            if ($live) {
+                $seen[$descriptor] = time();
+                $this->CheckFetchEvents($descriptor, $value);
             }
             $this->RememberMeta($descriptor, $unit, $value);
             $this->WriteValue($ident, $value, $descriptor);
@@ -893,6 +977,7 @@ class BMWCarData extends IPSModule
         }
         if ($count > 0 && $live) {
             $this->SetValue('LastMessage', time());
+            $this->SetBuffer('Seen', json_encode($seen));
         }
         return $count;
     }
@@ -1127,6 +1212,7 @@ class BMWCarData extends IPSModule
         // auch abgewählte Werte aufführen, falls sie (noch) nicht in der Liste der empfangenen stehen
         $known = array_values(array_unique(array_merge($known, array_keys($hidden))));
         $rows = [];
+        $seen = json_decode($this->GetBuffer('Seen'), true) ?: [];
         foreach ($this->SortedDescriptors($known) as $descriptor) {
             $group = BMWCarDataDescriptors::Group($descriptor);
             $varID = $this->VarID(BMWCarDataDescriptors::Ident($descriptor));
@@ -1135,6 +1221,7 @@ class BMWCarData extends IPSModule
                 'Group'      => BMWCarDataDescriptors::GROUPS[$group],
                 'Name'       => $varID ? IPS_GetName($varID) : BMWCarDataDescriptors::Name($descriptor),
                 'Value'      => $varID ? GetValueFormatted($varID) : '–',
+                'Seen'       => isset($seen[$descriptor]) ? date('d.m. H:i', (int) $seen[$descriptor]) : '–',
                 'Descriptor' => $descriptor
             ];
         }
@@ -1551,32 +1638,40 @@ class BMWCarData extends IPSModule
         return $this->ReadAttributeString('AccessToken') !== '';
     }
 
+    /** Container mit allen angezeigten Werten (plus Grundauswahl). Wird neu angelegt, wenn sich die Auswahl ändert. */
     private function EnsureContainer(): string
     {
+        $hidden = $this->HiddenDescriptors();
+        $wanted = array_values(array_unique(array_merge(
+            (array) json_decode($this->ReadAttributeString('Descriptors'), true),
+            BMWCarDataDescriptors::CONTAINER_DESCRIPTORS
+        )));
+        $wanted = array_values(array_filter($wanted, fn($d) => !isset($hidden[$d])));
+        sort($wanted);
+        $sig = md5(json_encode($wanted));
         $id = $this->ReadAttributeString('ContainerID');
-        if ($id !== '') {
+        if ($id !== '' && $this->ReadAttributeString('ContainerSig') === $sig) {
             return $id;
         }
-        // Vorhandenen Container dieses Moduls suchen
-        [$code, $data] = $this->ApiRequest('GET', '/customers/containers');
-        if ($code === 200 && is_array($data)) {
-            $list = $data['containers'] ?? $data;
-            foreach ((array) $list as $c) {
-                if (is_array($c) && ($c['name'] ?? '') === self::CONTAINER_NAME && ($c['state'] ?? 'ACTIVE') === 'ACTIVE' && !empty($c['containerId'])) {
-                    $this->WriteAttributeString('ContainerID', (string) $c['containerId']);
-                    return (string) $c['containerId'];
-                }
+        if ($id !== '') {
+            $this->ApiRequest('DELETE', '/customers/containers/' . rawurlencode($id));   // alte Auswahl aufräumen
+        }
+        $id = '';
+        $fallback = array_values(array_filter(BMWCarDataDescriptors::CONTAINER_DESCRIPTORS, fn($d) => !isset($hidden[$d])));
+        foreach ([$wanted, $fallback] as $try) {
+            [$code, $data] = $this->ApiRequest('POST', '/customers/containers', [
+                'name'                 => self::CONTAINER_NAME,
+                'purpose'              => 'Symcon',
+                'technicalDescriptors' => $try
+            ]);
+            $id = is_array($data) ? (string) ($data['containerId'] ?? '') : '';
+            $this->SendDebug('API', 'Container mit ' . count($try) . ' Werten: ' . ($id !== '' ? 'angelegt' : 'abgelehnt (HTTP ' . $code . ')'), 0);
+            if ($id !== '' || $code === 429) {
+                break;
             }
         }
-        [$code, $data] = $this->ApiRequest('POST', '/customers/containers', [
-            'name'                 => self::CONTAINER_NAME,
-            'purpose'              => 'Symcon',
-            'technicalDescriptors' => BMWCarDataDescriptors::CONTAINER_DESCRIPTORS
-        ]);
-        $id = is_array($data) ? (string) ($data['containerId'] ?? '') : '';
-        if ($id !== '') {
-            $this->WriteAttributeString('ContainerID', $id);
-        }
+        $this->WriteAttributeString('ContainerID', $id);
+        $this->WriteAttributeString('ContainerSig', $id !== '' ? $sig : '');
         return $id;
     }
 
@@ -1718,6 +1813,8 @@ class BMWCarData extends IPSModule
     {
         $this->SetTimerInterval('TokenRefresh', 0);
         $this->SetTimerInterval('KeepAlive', 0);
+        $this->SetTimerInterval('AutoFetch', 0);
+        $this->SetTimerInterval('EventFetch', 0);
         if (!$this->LoginPending()) {
             $this->SetTimerInterval('LoginPoll', 0);
         }

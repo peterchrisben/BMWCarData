@@ -2,6 +2,17 @@
 
 ## Version 1.0
 
+### Build 10 (06.10.2026)
+
+#### Neu
+- **Automatischer API-Abruf**, weil BMW manche Werte (z. B. Kilometerstand) nicht oder selten über den Stream schickt: nach Fahrtende (höchstens alle 10 min), bei Ladebeginn/-ende und regelmäßig alle 2 Stunden (einstellbar). 10 Abrufe bleiben als Reserve.
+- Der API-Abruf holt jetzt **alle angezeigten Werte** (vorher eine feste Auswahl von 38). Ändert sich die Auswahl, wird der Container bei BMW automatisch ersetzt.
+- Variable **„Letzter API-Abruf“**; Überblickszeile zeigt „Stream zuletzt“ und „API zuletzt“ getrennt.
+- Spalte **„Zuletzt vom Stream“** in „Werte auswählen“.
+
+#### Geändert
+- „Letzte Daten“ zählt nur noch Werte aus dem Stream (API-Abrufe stehen in „Letzter API-Abruf“).
+
 ### Build 9 (06.10.2026)
 
 #### Behoben
