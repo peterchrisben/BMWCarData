@@ -59,6 +59,7 @@ class BMWCarData extends IPSModule
         $this->RegisterAttributeString('Descriptors', '[]');
         $this->RegisterAttributeString('AutoNames', '{}');
         $this->RegisterAttributeString('Meta', '{}');
+        $this->RegisterAttributeString('HiddenValues', '');
 
         $this->RegisterTimer('TokenRefresh', 0, 'BMWCD_RefreshTokens($_IPS[\'TARGET\']);');
         $this->RegisterTimer('LoginPoll', 0, 'BMWCD_PollLogin($_IPS[\'TARGET\']);');
@@ -187,50 +188,140 @@ class BMWCarData extends IPSModule
 
         $login = $this->GetPendingLogin();
         $loggedIn = $this->ReadAttributeString('RefreshToken') !== '';
-        foreach ($form['actions'] as &$item) {
-            $name = $item['name'] ?? '';
-            if ($name === 'LoginState') {
-                $item['caption'] = $this->LoginStateText();
-            } elseif ($name === 'LoginHint') {
-                $item['visible'] = $login !== null;
-                if ($login !== null) {
-                    $item['caption'] = $this->LoginHintText($login);
-                }
-            } elseif ($name === 'LoginLink') {
-                $item['visible'] = $login !== null;
-                $item['value'] = $login['link'] ?? '';
-            } elseif ($name === 'LoginButton') {
-                $item['caption'] = $loggedIn ? 'Erneut bei BMW anmelden' : 'Bei BMW anmelden';
-            }
-        }
-        unset($item);
+        $rows = $this->BuildValueRows(null);
+        $shown = count(array_filter($rows, fn($r) => $r['Show']));
 
-        // Liste „Werte auswählen“ füllen
-        foreach ($form['elements'] as &$element) {
-            if (($element['type'] ?? '') === 'ExpansionPanel' && ($element['name'] ?? '') === 'ValuePanel') {
-                $rows = $this->BuildValueRows(null);
-                $element['caption'] = 'Werte auswählen (' . count(array_filter($rows, fn($r) => $r['Show'])) . ' von ' . count($rows) . ' angezeigt)';
-                foreach ($element['items'] as &$sub) {
-                    if (($sub['name'] ?? '') === 'ValueSelection') {
-                        $sub['values'] = $rows;
+        $this->WalkForm($form['elements'], $form['actions'], function (array &$item) use ($login, $loggedIn, $rows, $shown): void {
+            switch ($item['name'] ?? '') {
+                case 'Overview':
+                    $item['caption'] = $this->OverviewText();
+                    break;
+                case 'SetupPanel':
+                    // Einrichtung nur aufgeklappt, solange noch nicht angemeldet
+                    $item['expanded'] = !$loggedIn || $login !== null;
+                    $item['caption'] = $loggedIn ? 'Einrichtung (angemeldet)' : 'Einrichtung';
+                    break;
+                case 'LoginState':
+                    $item['caption'] = $this->LoginStateText();
+                    break;
+                case 'LoginHint':
+                    $item['visible'] = $login !== null;
+                    if ($login !== null) {
+                        $item['caption'] = $this->LoginHintText($login);
                     }
-                }
-                unset($sub);
+                    break;
+                case 'LoginLink':
+                    $item['visible'] = $login !== null;
+                    $item['value'] = $login['link'] ?? '';
+                    break;
+                case 'LoginButton':
+                    $item['caption'] = $loggedIn ? 'Erneut anmelden' : 'Bei BMW anmelden';
+                    break;
+                case 'ValuePanel':
+                    $item['caption'] = count($rows) === 0
+                        ? 'Werte auswählen (noch keine Werte von BMW empfangen)'
+                        : 'Werte auswählen (' . $shown . ' von ' . count($rows) . ' angezeigt)';
+                    $item['expanded'] = $loggedIn && count($rows) > 0;
+                    break;
+                case 'ValueList':
+                    $item['values'] = $rows;
+                    break;
             }
-        }
-        unset($element);
+        });
         return json_encode($form);
     }
 
-    /** Alle Werte in der Auswahlliste an- (true) oder abwählen (false). Wirksam nach „Änderungen übernehmen“. */
-    public function SelectAllValues(bool $show): void
+    /** Ruft $callback für jedes Formularelement auf (auch in Panels und Zeilen) */
+    private function WalkForm(array &$elements, array &$actions, callable $callback): void
     {
-        $this->UpdateFormField('ValueSelection', 'values', json_encode($this->BuildValueRows($show)));
+        $walk = function (array &$items) use (&$walk, $callback): void {
+            foreach ($items as &$item) {
+                $callback($item);
+                if (isset($item['items']) && is_array($item['items'])) {
+                    $walk($item['items']);
+                }
+            }
+            unset($item);
+        };
+        $walk($elements);
+        $walk($actions);
     }
 
-    public function RequestAction($Ident, $Value)
+    /** Überblickszeile oben im Formular, z. B. „● Stream verbunden · Ladestand 49 % · Lädt nicht · letzte Daten 06.10. 08:12 · API heute noch 44“ */
+    private function OverviewText(): string
     {
-        throw new Exception('Ungültiger Ident: ' . $Ident);
+        if (trim($this->ReadPropertyString('ClientID')) === '') {
+            return 'Noch nicht eingerichtet – bitte unter „Einrichtung“ die Client ID eintragen.';
+        }
+        if ($this->GetPendingLogin() !== null) {
+            return '… Warte auf Bestätigung der Anmeldung im Browser (siehe „Einrichtung“).';
+        }
+        if ($this->ReadAttributeString('RefreshToken') === '') {
+            return $this->GetStatus() === self::ST_LOGIN_EXPIRED
+                ? '✖ Anmeldung abgelaufen – bitte unter „Einrichtung“ erneut anmelden.'
+                : 'Noch nicht angemeldet – bitte unter „Einrichtung“ auf „Bei BMW anmelden“ klicken.';
+        }
+        $connected = $this->MqttConnected();
+        $parts = [($connected ? '● Stream verbunden' : '✖ Stream nicht verbunden')];
+        foreach (['vehicle.drivetrain.batteryManagement.header', 'vehicle.powertrain.electric.battery.stateOfCharge.displayed'] as $soc) {
+            $id = $this->VarID(BMWCarDataDescriptors::Ident($soc));
+            if ($id) {
+                $parts[] = 'Ladestand ' . GetValueFormatted($id);
+                break;
+            }
+        }
+        $id = $this->VarID(BMWCarDataDescriptors::Ident('vehicle.drivetrain.electricEngine.charging.status'));
+        if ($id) {
+            $parts[] = GetValueFormatted($id);
+        }
+        $last = @$this->GetIDForIdent('LastMessage') ? (int) $this->GetValue('LastMessage') : 0;
+        $parts[] = 'letzte Daten ' . ($last > 0 ? date('d.m. H:i', $last) : 'noch keine');
+        $parts[] = 'API heute noch ' . $this->ApiCallsLeft();
+        return implode('  ·  ', $parts);
+    }
+
+    /** Einen Wert anzeigen (true) oder ausblenden (false) – wirkt sofort. Wird von der Liste „Werte auswählen“ aufgerufen. */
+    public function SetValueVisible(string $descriptor, bool $show): bool
+    {
+        $hidden = $this->HiddenDescriptors();
+        if ($show) {
+            unset($hidden[$descriptor]);
+        } else {
+            $hidden[$descriptor] = true;
+        }
+        $this->WriteAttributeString('HiddenValues', json_encode(array_keys($hidden)));
+        if (!$show) {
+            $ident = BMWCarDataDescriptors::Ident($descriptor);
+            $this->DeleteVar($ident);
+            $this->DeleteVar($ident . '_T');
+            $this->ArrangeGroupFolders();   // leere Ordner entfernen
+        }
+        $this->SendDebug('Auswahl', $descriptor . ($show ? ' angezeigt' : ' ausgeblendet'), 0);
+        $this->RefreshValuePanel();
+        return true;
+    }
+
+    /** Alle Werte anzeigen (true) oder ausblenden (false) – wirkt sofort. */
+    public function SelectAllValues(bool $show): void
+    {
+        $known = json_decode($this->ReadAttributeString('Descriptors'), true) ?: [];
+        if ($show) {
+            $this->WriteAttributeString('HiddenValues', '[]');
+        } else {
+            $this->WriteAttributeString('HiddenValues', json_encode(array_values($known)));
+            $this->RemoveHiddenVariables();
+            $this->ArrangeGroupFolders();
+        }
+        $this->RefreshValuePanel();
+    }
+
+    private function RefreshValuePanel(): void
+    {
+        $rows = $this->BuildValueRows(null);
+        $shown = count(array_filter($rows, fn($r) => $r['Show']));
+        $this->UpdateFormField('ValueList', 'values', json_encode($rows));
+        $this->UpdateFormField('ValuePanel', 'caption', 'Werte auswählen (' . $shown . ' von ' . count($rows) . ' angezeigt)');
+        $this->UpdateFormField('Overview', 'caption', $this->OverviewText());
     }
 
     // ================================================================ Anmeldung (Device Code Flow)
@@ -880,14 +971,19 @@ class BMWCarData extends IPSModule
     /** Abgewählte Datenpunkte als Set [Schlüssel => true] */
     private function HiddenDescriptors(): array
     {
-        $hidden = [];
-        $rows = json_decode($this->ReadPropertyString('ValueSelection'), true);
-        foreach ((array) $rows as $row) {
-            if (is_array($row) && isset($row['Descriptor']) && empty($row['Show'])) {
-                $hidden[(string) $row['Descriptor']] = true;
+        $stored = $this->ReadAttributeString('HiddenValues');
+        if ($stored === '') {
+            // Übernahme aus Build 3–6 (damals in der Eigenschaft „ValueSelection“ gespeichert)
+            $list = [];
+            foreach ((array) json_decode($this->ReadPropertyString('ValueSelection'), true) as $row) {
+                if (is_array($row) && isset($row['Descriptor']) && empty($row['Show'])) {
+                    $list[] = (string) $row['Descriptor'];
+                }
             }
+            $this->WriteAttributeString('HiddenValues', json_encode($list));
+            $stored = json_encode($list);
         }
-        return $hidden;
+        return array_fill_keys((array) json_decode($stored, true), true);
     }
 
     /** Variablen abgewählter Werte entfernen */

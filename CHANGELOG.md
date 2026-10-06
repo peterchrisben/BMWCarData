@@ -2,6 +2,14 @@
 
 ## Version 1.0
 
+### Build 7 (06.10.2026)
+
+#### Behoben
+- **Werte auswählen:** Abgewählte Werte wurden nicht ausgeblendet. Ursache: Die Liste hing an einer Eigenschaft; Symcon ordnet dabei gespeicherte Häkchen und angezeigte Namen nach Zeilennummer zu – sobald neue Werte dazukamen, passten Name und Häkchen nicht mehr zusammen. Die Liste speichert jetzt selbst: Häkchen raus wirkt **sofort** (ohne „Änderungen übernehmen“), die bisherige Auswahl wird übernommen.
+
+#### Geändert
+- **Formular aufgeräumt** (nach dem Muster von RobonectLOX): Überblickszeile oben (Stream, Ladestand, Ladestatus, letzte Daten, API-Abrufe). „Einrichtung“ mit Client ID und Anmeldung nur aufgeklappt, solange nicht angemeldet. „Werte auswählen“ mit Anzahl im Titel und größerer Liste. „Anzeige“ und „Verbindung“ zugeklappt; Abmelden und „Alle ausblenden“ mit Sicherheitsabfrage.
+
 ### Build 6 (05.10.2026)
 
 #### Behoben
