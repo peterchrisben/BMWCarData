@@ -2,6 +2,13 @@
 
 ## Version 1.0
 
+### Build 9 (06.10.2026)
+
+#### Behoben
+- Wieder angehakte Werte ohne gemerkten Wert (z. B. in Build 7 gelöscht, wie „Reifendruck hinten links“ oder „Fahrtrichtung“) blieben leer, bis BMW zufällig einen neuen Wert schickte. Jetzt werden sie beim Übernehmen einmal über die API nachgeladen (temporärer Container, 3 Abrufe, höchstens einmal am Tag je Wert).
+- „Fehler beim Lesen: End of file“ bei jeder Token-Erneuerung (alle 45 min): Das Modul hat vor dem Neuverbinden eine MQTT-Abmeldung gesendet, BMW hat daraufhin sofort geschlossen. Jetzt wird der Socket direkt neu geöffnet.
+- Bei „Änderungen übernehmen“ wurden die Darstellungen aller Zahlenwerte jedes Mal neu gesetzt (viele Debug-Zeilen „Darstellung …“). Jetzt nur noch, wenn sich wirklich etwas ändert.
+
 ### Build 8 (06.10.2026)
 
 #### Geändert

@@ -61,6 +61,7 @@ class BMWCarData extends IPSModule
         $this->RegisterAttributeString('Meta', '{}');
         $this->RegisterAttributeString('HiddenValues', '');
         $this->RegisterAttributeString('Stash', '{}');
+        $this->RegisterAttributeString('ApiTried', '{}');
 
         $this->RegisterTimer('TokenRefresh', 0, 'BMWCD_RefreshTokens($_IPS[\'TARGET\']);');
         $this->RegisterTimer('LoginPoll', 0, 'BMWCD_PollLogin($_IPS[\'TARGET\']);');
@@ -478,7 +479,7 @@ class BMWCarData extends IPSModule
     /** Meldet ab und löscht alle gespeicherten Tokens. */
     public function Logout(): bool
     {
-        $this->MqttDisconnect();
+        $this->SetMqttState(false);
         foreach (['AccessToken', 'RefreshToken', 'IdToken', 'GCID', 'DeviceLogin', 'ContainerID'] as $attr) {
             $this->WriteAttributeString($attr, '');
         }
@@ -496,7 +497,9 @@ class BMWCarData extends IPSModule
         if ($this->ReadAttributeString('IdToken') === '') {
             return false;
         }
-        $this->MqttDisconnect();
+        // Kein MQTT-DISCONNECT vorweg: BMW schließt dann sofort und der Client Socket meldet
+        // „Fehler beim Lesen: End of file“. Socket direkt schließen und neu öffnen.
+        $this->SetMqttState(false);
         $this->ConfigureSocket(false);
         $this->ConfigureSocket(true);
         // Die Anmeldung (CONNECT) erfolgt, sobald der Socket wieder offen meldet (IM_CHANGESTATUS),
@@ -647,14 +650,6 @@ class BMWCarData extends IPSModule
         $this->SetBuffer('ConnectSent', (string) time());
         $this->SendDebug('MQTT', 'CONNECT als ' . $gcid, 0);
         $this->SendPacket("\x10" . $this->RemainingLength(strlen($variable . $payload)) . $variable . $payload);
-    }
-
-    private function MqttDisconnect(): void
-    {
-        if ($this->MqttConnected() && $this->ParentActive()) {
-            $this->SendPacket("\xE0\x00");
-        }
-        $this->SetMqttState(false);
     }
 
     private function StreamTopic(): string
@@ -1041,9 +1036,6 @@ class BMWCarData extends IPSModule
     private function RestoreShownVariables(): void
     {
         $stash = json_decode($this->ReadAttributeString('Stash'), true) ?: [];
-        if (count($stash) === 0) {
-            return;
-        }
         $hidden = $this->HiddenDescriptors();
         $restore = [];
         foreach ($stash as $descriptor => $entry) {
@@ -1060,6 +1052,55 @@ class BMWCarData extends IPSModule
             $this->SendDebug('Auswahl', count($restore) . ' Werte wieder angezeigt', 0);
             $this->ProcessValues($restore, false);
         }
+
+        // Angehakte Werte ohne Variable und ohne gemerkten Wert (z. B. aus Build 7 gelöscht): einmal pro Tag über die API holen
+        if (!$this->ReadPropertyBoolean('CreateVariables') || $this->ReadAttributeString('RefreshToken') === '') {
+            return;
+        }
+        $tried = json_decode($this->ReadAttributeString('ApiTried'), true) ?: [];
+        $today = date('Y-m-d');
+        $missing = [];
+        foreach ((array) json_decode($this->ReadAttributeString('Descriptors'), true) as $descriptor) {
+            if (isset($hidden[$descriptor]) || ($tried[$descriptor] ?? '') === $today
+                || $this->VarID(BMWCarDataDescriptors::Ident($descriptor))) {
+                continue;
+            }
+            $missing[] = $descriptor;
+        }
+        if (count($missing) === 0) {
+            return;
+        }
+        foreach ($missing as $descriptor) {
+            $tried[$descriptor] = $today;
+        }
+        $this->WriteAttributeString('ApiTried', json_encode(array_filter($tried, fn($d) => $d === $today)));
+        $this->FetchDescriptors($missing);
+    }
+
+    /** Bestimmte Werte einmalig über die API holen (temporärer Container, 3 API-Abrufe) */
+    private function FetchDescriptors(array $descriptors): int
+    {
+        $vin = trim($this->ReadPropertyString('VIN'));
+        if ($vin === '' || $this->ApiCallsLeft() < 3 || !$this->EnsureAccessToken()) {
+            return 0;
+        }
+        $this->SendDebug('API', 'hole ' . count($descriptors) . ' fehlende Werte', 0);
+        [$code, $data] = $this->ApiRequest('POST', '/customers/containers', [
+            'name'                 => self::CONTAINER_NAME . ' (Nachladen)',
+            'purpose'              => 'Symcon',
+            'technicalDescriptors' => array_values($descriptors)
+        ]);
+        $containerID = is_array($data) ? (string) ($data['containerId'] ?? '') : '';
+        if ($containerID === '') {
+            $this->SendDebug('API', 'Container nicht angelegt (HTTP ' . $code . ')', 0);
+            return 0;
+        }
+        [$code, $data] = $this->ApiRequest('GET', '/customers/vehicles/' . rawurlencode($vin) . '/telematicData?containerId=' . rawurlencode($containerID));
+        $this->ApiRequest('DELETE', '/customers/containers/' . rawurlencode($containerID));
+        $values = is_array($data) ? ($data['telematicData'] ?? ($data['data'] ?? [])) : [];
+        $count = is_array($values) ? $this->ProcessValues($values, false) : 0;
+        $this->SendDebug('API', $count . ' Werte nachgeladen', 0);
+        return $count;
     }
 
     /** Variablen abgewählter Werte entfernen */
@@ -1253,7 +1294,7 @@ class BMWCarData extends IPSModule
             } elseif ($type === VARIABLETYPE_FLOAT && in_array($meta[$descriptor]['n'] ?? '', ['i', 'f'], true)) {
                 // nur wenn Zahlentyp bekannt ist – sonst bleibt die Darstellung bis zum nächsten Wert unverändert
                 $sample = $meta[$descriptor]['n'] === 'i' ? 1 : 1.5;
-                $this->EnsureFloatPresentation($descriptor, $ident, $meta[$descriptor]['u'] ?? null, $sample, true);
+                $this->EnsureFloatPresentation($descriptor, $ident, $meta[$descriptor]['u'] ?? null, $sample);
                 if (isset($meta[$descriptor]['v'])) {
                     $this->WriteValue($ident, $meta[$descriptor]['v'], $descriptor);
                 }
