@@ -2,6 +2,19 @@
 
 ## Version 1.0
 
+### Build 11 (06.12.2026)
+
+#### Neu
+- **Grüne Meldung, wenn wieder alles läuft:** Nach einem Verbindungsabbruch (z. B. der nächtlichen Zwangstrennung des Providers, „Fehler beim Lesen …“ im Client Socket) schreibt das Modul „BMW CarData: Stream wieder verbunden – alles läuft wieder (unterbrochen seit …, … Min.)“. Ebenso nach einer abgelehnten Stream-Verbindung und nach Anmeldeproblemen („Anmeldung bei BMW wieder gültig“). Offene Störungen werden gespeichert – die grüne Meldung kommt auch nach einem Neustart.
+- Dauert eine Unterbrechung **länger als 10 Minuten**, meldet das Modul das einmal orange und setzt den Instanzstatus „Verbindung zum BMW-Stream unterbrochen“ (205). Kurze Aussetzer bleiben leise.
+- Variable **„Verbindung“** mit Klartext: Verbunden / Verbindet … / Unterbrochen / Anmeldung nötig. Die Überblickszeile zeigt „Stream unterbrochen seit …“.
+- **Versionszeile** ganz unten im Formular.
+
+#### Geändert
+- „Verbindung“ ersetzt die Ja/Nein-Variable „Stream verbunden“ (wird entfernt).
+- Meldungen des Moduls beginnen mit „BMW CarData:“.
+- Autor: Peter Chrisben.
+
 ### Build 10 (06.10.2026)
 
 #### Neu

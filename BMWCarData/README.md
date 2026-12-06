@@ -21,7 +21,7 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 
 | Variable | Bedeutung |
 |---|---|
-| Stream verbunden | Verbindung zum BMW-Stream steht |
+| Verbindung | Verbunden / Verbindet … / Unterbrochen / Anmeldung nötig (ersetzt seit Build 11 „Stream verbunden“) |
 | Letzte Daten | Zeitpunkt der letzten Werte aus dem Stream |
 | API-Abrufe heute übrig | Verbleibende API-Abrufe des Tages (von 50); Stream-Daten zählen nicht |
 | Letzter API-Abruf | Zeitpunkt des letzten Abrufs über die API |

@@ -267,6 +267,11 @@
     {
       "type": "Label",
       "caption": "Holt alle angezeigten Werte sofort über die CarData-API (1 Abruf, BMW erlaubt 50 pro Tag)."
+    },
+    {
+      "type": "Label",
+      "name": "VersionLine",
+      "caption": ""
     }
   ],
   "status": [
@@ -299,6 +304,11 @@
       "code": 204,
       "icon": "inactive",
       "caption": "Warte auf Bestätigung der Anmeldung im Browser"
+    },
+    {
+      "code": 205,
+      "icon": "error",
+      "caption": "Verbindung zum BMW-Stream seit über 10 Minuten unterbrochen – das Modul versucht es weiter"
     }
   ]
 }

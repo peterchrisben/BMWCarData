@@ -1,8 +1,8 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 10)
+Aktuelle Version: 1.0 (Build 11)
 
-Fahrzeugdaten von BMW (und MINI) **live** in IP-Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
+Fahrzeugdaten von BMW (und MINI) **live** in Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
 
 ## Was das Modul kann
@@ -17,7 +17,7 @@ Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 
 ## Voraussetzungen
 
-- IP-Symcon ab 8.0
+- Symcon ab 8.0
 - BMW ID, mit der das Fahrzeug in der My-BMW-App verknüpft ist (Hauptnutzer)
 - Fahrzeug mit BMW CarData (in Deutschland/EU verfügbar)
 
@@ -71,7 +71,7 @@ Die Client ID gibt es nicht in der My-BMW-App, sondern nur auf der Webseite.
 4. Link im Browser öffnen, mit der BMW ID anmelden und den Code bestätigen.
 5. Die Instanz meldet sich innerhalb weniger Sekunden selbst, trägt die VIN ein und verbindet den Stream.
 
-   > **Hinweis:** Direkt nach der Anmeldung kann oben kurz *„Die Konfiguration einer übergeordneten Instanz ist fehlerhaft“* stehen. Das ist der Client Socket, der gerade die Verbindung zu BMW aufbaut. Formular schließen und nach ein paar Sekunden neu öffnen – ist die Meldung weg und steht die Variable **„Stream verbunden“** auf an, ist alles in Ordnung.
+   > **Hinweis:** Direkt nach der Anmeldung kann oben kurz *„Die Konfiguration einer übergeordneten Instanz ist fehlerhaft“* stehen. Das ist der Client Socket, der gerade die Verbindung zu BMW aufbaut. Formular schließen und nach ein paar Sekunden neu öffnen – ist die Meldung weg und steht die Variable **„Verbindung“** auf „Verbunden“, ist alles in Ordnung.
    > Bleibt die Meldung: auf „Konfigurieren“ klicken und im Client Socket prüfen, ob Host `customer.streaming-cardata.bmwgroup.com`, Port `9000` und SSL eingeschaltet sind.
 6. Optional unter „Weitere Aktionen“: **Aktuelle Werte jetzt abrufen**, damit die wichtigsten Werte sofort da sind.
 
@@ -104,6 +104,20 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 | 202 | Anmeldung abgelaufen – neu anmelden |
 | 203 | BMW lehnt den Stream ab – „CarData Streaming“ im Portal aktiv? |
 | 204 | Warte auf Bestätigung im Browser |
+| 205 | Verbindung zum BMW-Stream seit über 10 Minuten unterbrochen – das Modul versucht es weiter |
+
+## Meldungen im Symcon-Log
+
+Auf jede rote oder orange Meldung folgt eine grüne, sobald wieder alles läuft – auch nach einem Neustart von Symcon.
+
+| Meldung | Farbe | Erledigt-Meldung (grün) |
+|---|---|---|
+| Client Socket: „Fehler beim Lesen …“ (z. B. nächtliche Zwangstrennung des Providers; schreibt Symcon selbst) | rot | „Stream wieder verbunden – alles läuft wieder (unterbrochen seit …, … Min.)“ |
+| Verbindung zum BMW-Stream seit … unterbrochen (erst nach 10 Minuten) | orange | dito |
+| Stream lehnt die Verbindung ab | orange | dito |
+| Token-Erneuerung abgelehnt / Anmeldung fehlgeschlagen | rot / orange | „Anmeldung bei BMW wieder gültig – alles läuft wieder“ |
+
+Das geplante Neuverbinden alle 45 Minuten (neues Token) läuft ohne Meldung. Kurze Aussetzer ohne Fehlermeldung bleiben ebenfalls leise.
 
 ## PHP-Befehle
 
@@ -127,6 +141,6 @@ Die Liste der BMW-Datenpunkte und ihrer möglichen Werte stammt aus dem offiziel
 
 ## Lizenz
 
-CC BY-NC-SA 4.0 – Christian Kurscheid (Symcon: Peter Chrisben)
+CC BY-NC-SA 4.0 – Peter Chrisben
 
 Kein offizielles BMW-Produkt. BMW und MINI sind Marken der BMW AG.

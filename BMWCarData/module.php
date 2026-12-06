@@ -11,7 +11,7 @@ require_once __DIR__ . '/../libs/BMWCarDataDescriptors.php';
  * Das MQTT-Protokoll (3.1.1) ist hier im Modul umgesetzt, damit das Passwort (id_token),
  * das BMW stündlich erneuert, ohne Umwege gesetzt werden kann.
  *
- * Autor: Christian Kurscheid (Symcon: Peter Chrisben) – Lizenz CC BY-NC-SA 4.0
+ * Autor: Peter Chrisben – Lizenz CC BY-NC-SA 4.0
  */
 class BMWCarData extends IPSModule
 {
@@ -33,6 +33,15 @@ class BMWCarData extends IPSModule
     private const ST_LOGIN_EXPIRED  = 202;
     private const ST_STREAM_REFUSED = 203;
     private const ST_LOGIN_PENDING  = 204;
+    private const ST_STREAM_DOWN    = 205;
+
+    private const OUTAGE_WARN_AFTER = 600;   // eigene Warnung, wenn der Stream länger als 10 Minuten weg ist
+
+    // Werte der Variable „Verbindung“
+    private const CONN_CONNECTED  = 0;
+    private const CONN_CONNECTING = 1;
+    private const CONN_DOWN       = 2;
+    private const CONN_LOGIN      = 3;
 
     public function Create()
     {
@@ -65,6 +74,8 @@ class BMWCarData extends IPSModule
         $this->RegisterAttributeString('HiddenValues', '');
         $this->RegisterAttributeString('Stash', '{}');
         $this->RegisterAttributeString('ApiTried', '{}');
+        $this->RegisterAttributeString('Outage', '');       // offene Störung des Streams (für die grüne Meldung, auch nach Neustart)
+        $this->RegisterAttributeString('LoginAlarm', '');   // offene Warnung zur Anmeldung
         $this->RegisterAttributeString('ContainerSig', '');
         $this->RegisterAttributeInteger('LastAutoFetch', 0);
 
@@ -95,7 +106,10 @@ class BMWCarData extends IPSModule
             return;
         }
 
-        $this->RegisterVariableBoolean('StreamConnected', 'Stream verbunden', '~Switch', 1);
+        if (@$this->GetIDForIdent('StreamConnected')) {
+            $this->UnregisterVariable('StreamConnected');   // ersetzt durch „Verbindung“ (Build 11)
+        }
+        $this->RegisterVariableInteger('Connection', 'Verbindung', $this->ConnectionPresentation(), 1);
         $this->RegisterVariableInteger('LastMessage', 'Letzte Daten', '~UnixTimestamp', 2);
         $this->RegisterVariableInteger('ApiCallsLeft', 'API-Abrufe heute übrig', [
             'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
@@ -137,7 +151,8 @@ class BMWCarData extends IPSModule
             return;
         }
 
-        $this->SetStatusIfChanged(102);
+        $this->SetStatusIfChanged($this->OutageWarned() ? self::ST_STREAM_DOWN : 102);
+        $this->UpdateConnection();
         $this->ScheduleTokenRefresh();
         $this->SetTimerInterval('KeepAlive', max(10, intdiv($this->ReadPropertyInteger('KeepAlive'), 2)) * 1000);
         $this->SetTimerInterval('AutoFetch', $this->ReadPropertyInteger('FetchHours') > 0 ? 5 * 60 * 1000 : 0);
@@ -178,6 +193,10 @@ class BMWCarData extends IPSModule
                         $this->MqttConnect();
                     } else {
                         $this->SendDebug('Socket', 'Verbindung getrennt (Status ' . $Data[0] . ')', 0);
+                        if ((int) $Data[0] >= 200) {
+                            // Fehlerzustand des Client Socket – Symcon schreibt dazu selbst eine Meldung ins Log
+                            $this->MarkOutage('Verbindung zu BMW getrennt', true);
+                        }
                         $this->SetMqttState(false);
                     }
                 }
@@ -210,6 +229,9 @@ class BMWCarData extends IPSModule
 
         $this->WalkForm($form['elements'], $form['actions'], function (array &$item) use ($login, $loggedIn, $rows, $shown): void {
             switch ($item['name'] ?? '') {
+                case 'VersionLine':
+                    $item['caption'] = $this->VersionText();
+                    break;
                 case 'Overview':
                     $item['caption'] = $this->OverviewText();
                     break;
@@ -278,8 +300,14 @@ class BMWCarData extends IPSModule
                 ? '✖ Anmeldung abgelaufen – bitte unter „Einrichtung“ erneut anmelden.'
                 : 'Noch nicht angemeldet – bitte unter „Einrichtung“ auf „Bei BMW anmelden“ klicken.';
         }
-        $connected = $this->MqttConnected();
-        $parts = [($connected ? '● Stream verbunden' : '✖ Stream nicht verbunden')];
+        $outage = $this->ReadOutage();
+        if ($this->MqttConnected()) {
+            $parts = ['● Stream verbunden'];
+        } elseif ($outage !== []) {
+            $parts = ['✖ Stream unterbrochen seit ' . $this->SinceText((int) ($outage['since'] ?? time()))];
+        } else {
+            $parts = ['… Stream verbindet'];
+        }
         foreach (['vehicle.drivetrain.batteryManagement.header', 'vehicle.powertrain.electric.battery.stateOfCharge.displayed'] as $soc) {
             $id = $this->VarID(BMWCarDataDescriptors::Ident($soc));
             if ($id) {
@@ -352,7 +380,8 @@ class BMWCarData extends IPSModule
         if ($code !== 200 || !is_array($data) || !isset($data['device_code'], $data['user_code'])) {
             $text = 'Anmeldung konnte nicht gestartet werden (HTTP ' . $code . '). ' . $this->ErrorText($data)
                 . ' Ist der CarData Client im BMW-Portal aktiv und die Client ID richtig?';
-            $this->LogMessage($text, KL_WARNING);
+            $this->LogMessage('BMW CarData: ' . $text, KL_WARNING);
+            $this->SetLoginAlarm('Anmeldung');
             $this->UpdateFormField('LoginHint', 'visible', true);
             $this->UpdateFormField('LoginHint', 'caption', $text);
             return false;
@@ -410,7 +439,9 @@ class BMWCarData extends IPSModule
             $this->SetTimerInterval('LoginPoll', 0);
             $this->WriteAttributeString('DeviceLogin', '');
             $this->StoreTokens($data);
-            $this->LogMessage('Anmeldung bei BMW CarData erfolgreich.', KL_MESSAGE);
+            if (!$this->ClearLoginAlarm()) {
+                $this->LogMessage('BMW CarData: Anmeldung bei BMW erfolgreich.', KL_MESSAGE);
+            }
             $this->UpdateFormField('LoginHint', 'visible', false);
             $this->UpdateFormField('LoginLink', 'visible', false);
             $this->UpdateFormField('LoginState', 'caption', $this->LoginStateText());
@@ -436,7 +467,8 @@ class BMWCarData extends IPSModule
                 $this->SetTimerInterval('LoginPoll', 0);
                 $this->WriteAttributeString('DeviceLogin', '');
                 $text = 'Anmeldung fehlgeschlagen: ' . $this->ErrorText($data) . ' Bitte erneut auf „Bei BMW anmelden“ klicken.';
-                $this->LogMessage($text, KL_WARNING);
+                $this->LogMessage('BMW CarData: ' . $text, KL_WARNING);
+                $this->SetLoginAlarm('Anmeldung');
                 $this->UpdateFormField('LoginHint', 'caption', $text);
                 $this->SetStatusIfChanged($this->ReadAttributeString('RefreshToken') === '' ? self::ST_LOGIN_NEEDED : 102);
                 return false;
@@ -477,7 +509,8 @@ class BMWCarData extends IPSModule
 
             if ($code >= 400 && $code < 500) {
                 // Refresh Token ungültig → neu anmelden
-                $this->LogMessage('Token-Erneuerung abgelehnt (' . $this->ErrorText($data) . '). Bitte in der Instanz neu bei BMW anmelden.', KL_ERROR);
+                $this->LogMessage('BMW CarData: Token-Erneuerung abgelehnt (' . $this->ErrorText($data) . '). Bitte in der Instanz neu bei BMW anmelden.', KL_ERROR);
+                $this->SetLoginAlarm('Token');
                 $this->WriteAttributeString('RefreshToken', '');
                 $this->StopAll();
                 $this->SetStatusIfChanged(self::ST_LOGIN_EXPIRED);
@@ -531,6 +564,7 @@ class BMWCarData extends IPSModule
         if ($this->ReadAttributeString('RefreshToken') === '') {
             return false;
         }
+        $this->CheckOutageDuration();
         if ($this->ReadAttributeInteger('TokenExpires') - 60 < time()) {
             return $this->RefreshTokens();
         }
@@ -547,12 +581,14 @@ class BMWCarData extends IPSModule
                 $this->MqttConnect();
             } elseif (time() - $sent > 20) {
                 // Anmeldung hängt → Verbindung komplett neu aufbauen (kein zweites CONNECT auf derselben Verbindung)
+                $this->MarkOutage('BMW antwortet nicht auf die Anmeldung', false);
                 $this->Reconnect();
             }
             return false;
         }
         if ($lastRx > 0 && time() - $lastRx > (int) ($keepAlive * 1.5)) {
             $this->SendDebug('MQTT', 'Keine Antwort vom Server → neu verbinden', 0);
+            $this->MarkOutage('BMW antwortet nicht mehr', false);
             return $this->Reconnect();
         }
         $this->SendPacket("\xC0\x00");   // PINGREQ
@@ -757,6 +793,7 @@ class BMWCarData extends IPSModule
                     $this->SetMqttState(true);
                     $this->SetBuffer('AuthFails', '0');
                     $this->SetStatusIfChanged(102);
+                    $this->ClearOutage();
                     $this->MqttSubscribe();
                 } else {
                     $this->SetMqttState(false);
@@ -766,7 +803,11 @@ class BMWCarData extends IPSModule
                     if (($rc === 4 || $rc === 5) && $fails <= 1) {
                         $this->RefreshTokens();   // Passwort abgelaufen? Einmal erneuern
                     } else {
-                        $this->LogMessage('BMW CarData Stream lehnt die Verbindung ab (Code ' . $rc . '). Ist „CarData Streaming“ im BMW-Portal aktiviert?', KL_WARNING);
+                        $outage = $this->ReadOutage();
+                        if (!($outage['refused'] ?? false)) {   // nur einmal je Störung melden
+                            $this->LogMessage('BMW CarData: Stream lehnt die Verbindung ab (Code ' . $rc . '). Ist „CarData Streaming“ im BMW-Portal aktiviert?', KL_WARNING);
+                        }
+                        $this->MarkOutage('BMW lehnt die Stream-Verbindung ab', true, ['refused' => true]);
                         $this->SetStatusIfChanged(self::ST_STREAM_REFUSED);
                     }
                 }
@@ -886,9 +927,170 @@ class BMWCarData extends IPSModule
     {
         $this->SetBuffer('MqttConnected', $connected ? '1' : '0');
         $this->SetBuffer('ConnectSent', '0');
-        if (@$this->GetIDForIdent('StreamConnected') && $this->GetValue('StreamConnected') !== $connected) {
-            $this->SetValue('StreamConnected', $connected);
+        $this->UpdateConnection();
+    }
+
+    // ================================================================ intern: Verbindungsstatus und Störungsmeldungen
+
+    /** Darstellung der Variable „Verbindung“: Wertanzeige mit Intervallen (Klartext, ohne Profil) */
+    private function ConnectionPresentation(): array
+    {
+        $states = [
+            self::CONN_CONNECTED  => ['Verbunden', null],
+            self::CONN_CONNECTING => ['Verbindet …', null],
+            self::CONN_DOWN       => ['Unterbrochen', 0xE53935],
+            self::CONN_LOGIN      => ['Anmeldung nötig', 0xFB8C00]
+        ];
+        $intervals = [];
+        foreach ($states as $value => [$text, $color]) {
+            $interval = [
+                'IntervalMinValue' => $value,
+                'IntervalMaxValue' => $value,
+                'ConstantActive'   => true,
+                'ConstantValue'    => $text,
+                'ConversionFactor' => 1,
+                'PrefixActive'     => false,
+                'SuffixActive'     => false,
+                'DigitsActive'     => false,
+                'IconActive'       => false,
+                'ColorActive'      => $color !== null
+            ];
+            if ($color !== null) {
+                $interval['ColorValue'] = $color;
+            }
+            $intervals[] = $interval;
         }
+        return [
+            'PRESENTATION'     => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
+            'INTERVALS_ACTIVE' => true,
+            'INTERVALS'        => json_encode($intervals)
+        ];
+    }
+
+    /** Variable „Verbindung“ auf den aktuellen Stand bringen */
+    private function UpdateConnection(): void
+    {
+        if (!@$this->GetIDForIdent('Connection')) {
+            return;
+        }
+        if ($this->ReadAttributeString('RefreshToken') === '') {
+            $state = self::CONN_LOGIN;
+        } elseif ($this->MqttConnected()) {
+            $state = self::CONN_CONNECTED;
+        } elseif ($this->ReadOutage() !== []) {
+            $state = self::CONN_DOWN;
+        } else {
+            $state = self::CONN_CONNECTING;
+        }
+        if ($this->GetValue('Connection') !== $state) {
+            $this->SetValue('Connection', $state);
+        }
+    }
+
+    private function ReadOutage(): array
+    {
+        $outage = json_decode($this->ReadAttributeString('Outage'), true);
+        return is_array($outage) ? $outage : [];
+    }
+
+    private function OutageWarned(): bool
+    {
+        return (bool) ($this->ReadOutage()['warned'] ?? false);
+    }
+
+    /**
+     * Störung merken (Attribut, übersteht einen Neustart).
+     * $logged = es steht bereits eine rote/orange Meldung im Log (vom Modul oder vom Client Socket) → später grün melden.
+     */
+    private function MarkOutage(string $reason, bool $logged, array $extra = []): void
+    {
+        $outage = $this->ReadOutage();
+        if ($outage === []) {
+            $outage = ['since' => time(), 'reason' => $reason, 'logged' => false, 'warned' => false];
+            $this->SendDebug('Störung', $reason, 0);
+        }
+        $outage['logged'] = ($outage['logged'] ?? false) || $logged;
+        $outage = array_merge($outage, $extra);
+        $this->WriteAttributeString('Outage', json_encode($outage));
+        $this->UpdateConnection();
+    }
+
+    /** Stream steht wieder: offene Störung erledigen, grüne Meldung nur nach vorheriger Warnung/Fehlermeldung */
+    private function ClearOutage(): void
+    {
+        $outage = $this->ReadOutage();
+        if ($outage === []) {
+            return;
+        }
+        $this->WriteAttributeString('Outage', '');
+        if (($outage['logged'] ?? false) || ($outage['warned'] ?? false)) {
+            $since = (int) ($outage['since'] ?? time());
+            $this->LogMessage('BMW CarData: Stream wieder verbunden – alles läuft wieder (unterbrochen seit '
+                . $this->SinceText($since) . ', ' . $this->DurationText(time() - $since) . ')', KL_SUCCESS);
+        }
+        $this->SendDebug('Störung', 'erledigt', 0);
+        $this->UpdateConnection();
+    }
+
+    /** Läuft im Verbindungs-Timer: dauert die Störung länger als 10 Minuten, einmal orange melden und Status setzen */
+    private function CheckOutageDuration(): void
+    {
+        $outage = $this->ReadOutage();
+        if ($outage === [] || ($outage['warned'] ?? false) || $this->MqttConnected()) {
+            return;
+        }
+        $since = (int) ($outage['since'] ?? time());
+        if (time() - $since < self::OUTAGE_WARN_AFTER) {
+            return;
+        }
+        $outage['warned'] = true;
+        $this->WriteAttributeString('Outage', json_encode($outage));
+        $this->LogMessage('BMW CarData: Verbindung zum BMW-Stream seit ' . $this->SinceText($since)
+            . ' unterbrochen (' . ($outage['reason'] ?? '') . ') – das Modul versucht es weiter.', KL_WARNING);
+        $this->SetStatusIfChanged(self::ST_STREAM_DOWN);
+    }
+
+    /** Warnung zur Anmeldung merken bzw. nach erfolgreicher Anmeldung grün melden */
+    private function SetLoginAlarm(string $reason): void
+    {
+        $this->WriteAttributeString('LoginAlarm', $reason);
+    }
+
+    private function ClearLoginAlarm(): bool
+    {
+        if ($this->ReadAttributeString('LoginAlarm') === '') {
+            return false;
+        }
+        $this->WriteAttributeString('LoginAlarm', '');
+        $this->LogMessage('BMW CarData: Anmeldung bei BMW wieder gültig – alles läuft wieder.', KL_SUCCESS);
+        return true;
+    }
+
+    private function SinceText(int $since): string
+    {
+        return date('d.m.Y', $since) === date('d.m.Y') ? date('H:i', $since) . ' Uhr' : date('d.m. H:i', $since) . ' Uhr';
+    }
+
+    private function DurationText(int $seconds): string
+    {
+        if ($seconds < 60) {
+            return 'unter 1 Min.';
+        }
+        if ($seconds < 3600) {
+            return intdiv($seconds, 60) . ' Min.';
+        }
+        return intdiv($seconds, 3600) . ' Std. ' . intdiv($seconds % 3600, 60) . ' Min.';
+    }
+
+    /** Versionszeile für das Formular aus der installierten library.json */
+    private function VersionText(): string
+    {
+        $library = json_decode((string) @file_get_contents(__DIR__ . '/../library.json'), true);
+        if (!is_array($library)) {
+            return '';
+        }
+        return 'Modul ' . ($library['version'] ?? '?') . ' (Build ' . ($library['build'] ?? '?') . ')'
+            . (!empty($library['date']) ? ' vom ' . date('d.m.Y', (int) $library['date']) : '');
     }
 
     private function MqttConnected(): bool
