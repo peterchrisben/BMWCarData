@@ -166,7 +166,13 @@ class BMWCarData extends IPSModule
         if (!$this->ParentActive()) {
             return;
         }
-        if (!$this->MqttConnected()) {
+        if ($this->GetBuffer('MqttConnected') === '') {
+            // Zustand der laufenden Verbindung unbekannt (z. B. direkt nach einem Modul-Update):
+            // kein CONNECT auf eine womöglich schon angemeldete Verbindung – BMW würde sonst trennen.
+            // Socket sauber neu öffnen, die Anmeldung folgt bei IM_CHANGESTATUS 102.
+            $this->SendDebug('MQTT', 'Verbindungszustand unbekannt → Socket neu öffnen', 0);
+            $this->Reconnect();
+        } elseif (!$this->MqttConnected()) {
             if ((int) $this->GetBuffer('ConnectSent') === 0) {
                 $this->MqttConnect();
             }

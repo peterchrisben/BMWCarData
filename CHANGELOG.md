@@ -2,6 +2,11 @@
 
 ## Version 1.0
 
+### Build 12 (06.12.2026)
+
+#### Behoben
+- Nach einem Modul-Update dauerte es lange, bis der Stream wieder verbunden war: Das Modul kannte den Zustand der laufenden Verbindung nicht mehr und meldete sich darauf erneut an, worauf BMW die Verbindung trennte. Jetzt wird der Socket in diesem Fall sauber neu geöffnet und die Anmeldung folgt sofort.
+
 ### Build 11 (06.12.2026)
 
 #### Neu
