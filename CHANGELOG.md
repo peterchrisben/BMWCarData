@@ -2,6 +2,11 @@
 
 ## Version 1.0
 
+### Build 13 (07.12.2026)
+
+#### Behoben
+- Nach dem Wiederverbinden stand im Log „Kann Daten nicht zur Instanz weiterleiten – Unsupported message type“, und der Stream wurde danach nicht abonniert (keine neuen Daten bis zur nächsten Neuverbindung). Ursache: Symcon erlaubt Modulen keine grünen Erfolgsmeldungen (KL_SUCCESS). Die Erledigt-Meldungen erscheinen jetzt als normale Meldung, und das Abonnieren läuft vor der Meldung.
+
 ### Build 12 (06.12.2026)
 
 #### Behoben

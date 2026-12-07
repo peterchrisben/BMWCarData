@@ -799,8 +799,8 @@ class BMWCarData extends IPSModule
                     $this->SetMqttState(true);
                     $this->SetBuffer('AuthFails', '0');
                     $this->SetStatusIfChanged(102);
-                    $this->ClearOutage();
                     $this->MqttSubscribe();
+                    $this->ClearOutage();
                 } else {
                     $this->SetMqttState(false);
                     $fails = (int) $this->GetBuffer('AuthFails') + 1;
@@ -1031,11 +1031,20 @@ class BMWCarData extends IPSModule
         $this->WriteAttributeString('Outage', '');
         if (($outage['logged'] ?? false) || ($outage['warned'] ?? false)) {
             $since = (int) ($outage['since'] ?? time());
-            $this->LogMessage('BMW CarData: Stream wieder verbunden – alles läuft wieder (unterbrochen seit '
-                . $this->SinceText($since) . ', ' . $this->DurationText(time() - $since) . ')', KL_SUCCESS);
+            $this->LogResolved('BMW CarData: Stream wieder verbunden – alles läuft wieder (unterbrochen seit '
+                . $this->SinceText($since) . ', ' . $this->DurationText(time() - $since) . ')');
         }
         $this->SendDebug('Störung', 'erledigt', 0);
         $this->UpdateConnection();
+    }
+
+    /**
+     * „Alles wieder in Ordnung“-Meldung. $this->LogMessage kennt nur KL_MESSAGE/NOTIFY/WARNING/ERROR/DEBUG –
+     * KL_SUCCESS (grün) löst „Unsupported message type“ aus und bricht die laufende Verarbeitung ab.
+     */
+    private function LogResolved(string $text): void
+    {
+        $this->LogMessage($text, KL_MESSAGE);
     }
 
     /** Läuft im Verbindungs-Timer: dauert die Störung länger als 10 Minuten, einmal orange melden und Status setzen */
@@ -1068,7 +1077,7 @@ class BMWCarData extends IPSModule
             return false;
         }
         $this->WriteAttributeString('LoginAlarm', '');
-        $this->LogMessage('BMW CarData: Anmeldung bei BMW wieder gültig – alles läuft wieder.', KL_SUCCESS);
+        $this->LogResolved('BMW CarData: Anmeldung bei BMW wieder gültig – alles läuft wieder.');
         return true;
     }
 

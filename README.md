@@ -1,6 +1,6 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 12)
+Aktuelle Version: 1.0 (Build 13)
 
 Fahrzeugdaten von BMW (und MINI) **live** in Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
@@ -108,9 +108,9 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 
 ## Meldungen im Symcon-Log
 
-Auf jede rote oder orange Meldung folgt eine grüne, sobald wieder alles läuft – auch nach einem Neustart von Symcon.
+Auf jede rote oder orange Meldung folgt eine Erledigt-Meldung, sobald wieder alles läuft – auch nach einem Neustart von Symcon. Sie erscheint als normale Meldung (Symcon erlaubt Modulen keine grünen Erfolgsmeldungen).
 
-| Meldung | Farbe | Erledigt-Meldung (grün) |
+| Meldung | Farbe | Erledigt-Meldung |
 |---|---|---|
 | Client Socket: „Fehler beim Lesen …“ (z. B. nächtliche Zwangstrennung des Providers; schreibt Symcon selbst) | rot | „Stream wieder verbunden – alles läuft wieder (unterbrochen seit …, … Min.)“ |
 | Verbindung zum BMW-Stream seit … unterbrochen (erst nach 10 Minuten) | orange | dito |
