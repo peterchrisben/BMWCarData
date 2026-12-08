@@ -2,6 +2,11 @@
 
 ## Version 1.0
 
+### Build 14 (08.12.2026)
+
+#### Behoben
+- Die Erledigt-Meldung („Stream wieder verbunden …“) stand nur in der Logdatei, nicht im Meldungsfenster der Konsole – normale Meldungen zeigt das Fenster nicht an. Sie erscheint jetzt lila als Benachrichtigung, wie „Verbindung hergestellt“ von Connect Control.
+
 ### Build 13 (07.12.2026)
 
 #### Behoben

@@ -1041,10 +1041,12 @@ class BMWCarData extends IPSModule
     /**
      * „Alles wieder in Ordnung“-Meldung. $this->LogMessage kennt nur KL_MESSAGE/NOTIFY/WARNING/ERROR/DEBUG –
      * KL_SUCCESS (grün) löst „Unsupported message type“ aus und bricht die laufende Verarbeitung ab.
+     * KL_MESSAGE erscheint nicht im Meldungsfenster der Konsole (nur in der Logdatei) → KL_NOTIFY (lila,
+     * wie „Verbindung hergestellt“ von Connect Control).
      */
     private function LogResolved(string $text): void
     {
-        $this->LogMessage($text, KL_MESSAGE);
+        $this->LogMessage($text, KL_NOTIFY);
     }
 
     /** Läuft im Verbindungs-Timer: dauert die Störung länger als 10 Minuten, einmal orange melden und Status setzen */
