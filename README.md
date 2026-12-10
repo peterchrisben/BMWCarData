@@ -1,6 +1,6 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 15)
+Aktuelle Version: 1.0 (Build 16)
 
 Fahrzeugdaten von BMW (und MINI) **live** in Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
@@ -20,6 +20,16 @@ Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 - Symcon ab 8.0
 - BMW ID, mit der das Fahrzeug in der My-BMW-App verknüpft ist (Hauptnutzer)
 - Fahrzeug mit BMW CarData (in Deutschland/EU verfügbar)
+
+## Einschränkungen
+
+- **Ein Fahrzeug pro BMW ID.** BMW erlaubt je BMW ID nur eine Stream-Verbindung. Mehrere Fahrzeuge in einem Konto werden (noch) nicht unterstützt.
+- **Nicht gleichzeitig mit einem anderen CarData-Stream** auf derselben BMW ID betreiben (anderes Symcon-Modul, Home Assistant, evcc …). BMW trennt sonst beide Verbindungen immer wieder.
+- Getestet mit einem BMW iX1. Andere Fahrzeuge senden teils andere Werte – Rückmeldungen sind willkommen.
+
+## Installation
+
+Über den **Module Store** in der Verwaltungskonsole: nach „BMW CarData“ suchen und installieren.
 
 ## Einrichtung
 
@@ -69,7 +79,7 @@ Die Client ID gibt es nicht in der My-BMW-App, sondern nur auf der Webseite.
 2. **Client ID** eintragen → Änderungen übernehmen.
 3. **Bei BMW anmelden** klicken. Es erscheinen ein Code und ein Link.
 4. Link im Browser öffnen, mit der BMW ID anmelden und den Code bestätigen.
-5. Die Instanz meldet sich innerhalb weniger Sekunden selbst, trägt die VIN ein und verbindet den Stream.
+5. Die Instanz meldet sich innerhalb weniger Sekunden selbst, holt die VIN aus dem BMW-Konto und verbindet den Stream. Das Feld „VIN“ bleibt dabei leer (= automatisch); die erkannte VIN steht darunter. Wer mehrere Fahrzeuge im Konto hat, trägt die gewünschte VIN selbst ein.
 
    > **Hinweis:** Direkt nach der Anmeldung kann oben kurz *„Die Konfiguration einer übergeordneten Instanz ist fehlerhaft“* stehen. Das ist der Client Socket, der gerade die Verbindung zu BMW aufbaut. Formular schließen und nach ein paar Sekunden neu öffnen – ist die Meldung weg und steht die Variable **„Verbindung“** auf „Verbunden“, ist alles in Ordnung.
    > Bleibt die Meldung: auf „Konfigurieren“ klicken und im Client Socket prüfen, ob Host `customer.streaming-cardata.bmwgroup.com`, Port `9000` und SSL eingeschaltet sind.
@@ -87,11 +97,12 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 - In der Liste „Werte auswählen“ zeigt die Spalte **„Zuletzt vom Stream“**, wann BMW einen Wert zuletzt live geschickt hat. So siehst du, welche Werte dein Auto streamt und welche nur über die API kommen. Hinweis: Im Objektbaum zeigt Symcon bei jeder Variable die letzte **Änderung** – kommt derselbe Wert erneut, bleibt dort das alte Datum stehen.
 - Das Tageslimit von 50 gilt nur für die **API** (Button „Aktuelle Werte jetzt abrufen“, VIN-Ermittlung). Daten aus dem **Stream** zählen nicht dazu. Der Zähler im Modul beginnt um Mitternacht neu. Nutzen andere Programme dieselbe BMW ID für API-Abrufe, zählt BMW diese mit – meldet BMW „Limit erreicht“, setzt das Modul den Zähler auf 0.
 - Die Anmeldung bleibt gültig, solange Symcon die Tokens regelmäßig erneuert. War Symcon länger aus (ca. 2 Wochen), einfach neu anmelden.
-- Pro CarData Client ist nur **eine** Stream-Verbindung sinnvoll. Wer den Stream parallel z. B. in Home Assistant nutzt, legt dafür einen eigenen Client an.
+- Pro BMW ID ist nur **eine** Stream-Verbindung möglich (siehe Einschränkungen).
+- Lehnt BMW die Anmeldung am Stream mehrfach ab, wartet das Modul zunehmend länger bis zum nächsten Versuch (30 s, 1 min, 2 min, dann alle 5 min). Schnelle Wiederholungen können bei BMW sonst zu einer Sperre führen.
 - Die Variablen landen in **Themen-Ordnern** (Dummy-Instanzen unter der BMW-Instanz). Die Ordner entstehen automatisch, sobald der erste Wert eines Themas ankommt, und leere Ordner verschwinden wieder. Schaltest du das unter „Anzeige“ aus, wandern die Variablen zurück direkt unter die Instanz – mit gleicher ID, Archiv und Verknüpfungen bleiben erhalten. Die Ordner kannst du umbenennen oder verschieben.
 - Die Reihenfolge ist automatisch nach Themen sortiert: **Batterie & Laden → Reichweite & Verbrauch → Fahrzeug & Fahrten → Position → Türen, Fenster & Klappen → Klima → Reifen → Service & 12-V-Batterie → Fahrzeuginfo → Sonstiges**. Innerhalb eines Themas stehen die wichtigsten Werte oben, der Rest alphabetisch. Wer selbst sortieren möchte, schaltet das unter „Anzeige“ aus.
 - **Namen und Werte auf Deutsch** (Standard an): Alle rund 290 Werte aus dem BMW-Katalog haben einen verständlichen deutschen Namen, Textwerte werden übersetzt (z. B. `NOCHARGING` → „Lädt nicht“, `PRICE_OPTIMIZED` → „Preisoptimiert“, `CHARGING_CABLE_NOT_LOCKED` → „Nicht verriegelt“), Ja/Nein-Werte bekommen passende Beschriftungen („Offen/Geschlossen“, „Eingesteckt/Nicht eingesteckt“, „Fährt/Steht“ …) und Datumswerte werden als „05.10.2026 09:59“ angezeigt, der Reifendruck in **bar** statt kPa. Ideal für die Visualisierung. Schaltest du das Häkchen aus, stehen wieder die Rohdaten von BMW in den Variablen – praktisch für eigene Skripte. Von dir umbenannte Variablen behalten ihren Namen.
-- Werte, die du nicht sehen willst, wählst du in der Instanz unter **„Werte auswählen“** ab: Häkchen raus und **„Änderungen übernehmen“** – die Variable verschwindet und kommt auch nicht wieder. Am BMW-Datenstream musst du nichts ändern. Neue Werte erscheinen immer erst einmal. Häkchen wieder rein und übernehmen: Die Variable ist **sofort** wieder da, mit dem zuletzt bekannten Wert (das Modul merkt sich die Werte ausgeblendeter Daten weiter, ganz ohne API-Abruf). Kennt das Modul noch keinen Wert, holt es ihn einmal über die API nach (3 Abrufe, höchstens einmal am Tag je Wert). „Alle anhaken“ / „Alle Häkchen entfernen“ setzen die Häkchen der ganzen Liste.
+- Werte, die du nicht sehen willst, wählst du in der Instanz unter **„Werte auswählen“** ab: Häkchen raus und **„Änderungen übernehmen“** – die Variable verschwindet und kommt auch nicht wieder. Am BMW-Datenstream musst du nichts ändern. Neue Werte erscheinen immer erst einmal und stehen sofort in der Liste. Häkchen wieder rein und übernehmen: Die Variable ist **sofort** wieder da, mit dem zuletzt bekannten Wert (das Modul merkt sich die Werte ausgeblendeter Daten weiter, ganz ohne API-Abruf). Kennt das Modul noch keinen Wert, holt es ihn einmal über die API nach (3 Abrufe, höchstens einmal am Tag je Wert). „Alle anhaken“ / „Alle Häkchen entfernen“ setzen die Häkchen der ganzen Liste.
 - Das Formular zeigt oben eine **Überblickszeile** (Stream, Ladestand, Ladestatus, letzte Daten, API-Abrufe). „Einrichtung“ ist nur aufgeklappt, solange du noch nicht angemeldet bist; „Anzeige“ und „Verbindung“ sind zugeklappt. Möchtest du keine neuen mehr bekommen, nimm das Häkchen „Neue Werte automatisch als Variablen anlegen“ raus.
 
 ## Instanz-Status
@@ -126,7 +137,7 @@ Das geplante Neuverbinden alle 45 Minuten (neues Token) läuft ohne Meldung. Kur
 | `BMWCD_FetchCurrentValues($id);` | Werte einmalig per API abrufen (zählt gegen 50/Tag) |
 | `BMWCD_Reconnect($id);` | Stream neu verbinden |
 | `BMWCD_RefreshTokens($id);` | Tokens sofort erneuern |
-| `BMWCD_DetectVIN($id);` | VIN aus dem BMW-Konto übernehmen |
+| `BMWCD_DetectVIN($id);` | VIN aus dem BMW-Konto ermitteln (wird verwendet, solange das Feld „VIN“ leer ist) |
 | `BMWCD_StartLogin($id);` / `BMWCD_Logout($id);` | Anmelden / Abmelden |
 
 ## Technik
@@ -134,6 +145,8 @@ Das geplante Neuverbinden alle 45 Minuten (neues Token) läuft ohne Meldung. Kur
 - Stream: MQTT 3.1.1 über TLS zu `customer.streaming-cardata.bmwgroup.com:9000`, Benutzer = GCID, Passwort = id_token, Topic `GCID/VIN`
 - Anmeldung: OAuth 2.0 Device Code Flow mit PKCE (`customer.bmwgroup.com/gcdm/oauth/…`)
 - API: `api-cardata.bmwgroup.com` (Container + telematicData)
+- Das Modul öffnet und schließt seinen Client Socket selbst (bei der Anmeldung, beim Abmelden und zum Neuverbinden) und stellt dort Host, Port und SSL für BMW ein, falls sie nicht passen.
+- Variablen bekommen ihre Darstellung vom Modul. Eigene Darstellungen, die du an einer Variable einstellst, bleiben erhalten.
 
 ## Danke
 

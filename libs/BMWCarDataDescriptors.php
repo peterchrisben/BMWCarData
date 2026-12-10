@@ -616,7 +616,8 @@ final class BMWCarDataDescriptors
     {
         [$yes, $no] = self::BoolCaptions($descriptor);
         $option = fn(bool $value, string $caption): array => [
-            'Value' => $value, 'Caption' => $caption, 'IconActive' => false, 'IconValue' => '', 'ColorActive' => false, 'ColorValue' => -1
+            'Value' => $value, 'Caption' => $caption, 'IconActive' => false, 'IconValue' => '',
+            'ColorActive' => false, 'ColorValue' => -1, 'ContentColorActive' => false, 'ContentColorValue' => -1
         ];
         return [
             'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,

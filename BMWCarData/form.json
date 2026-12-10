@@ -34,6 +34,12 @@
         },
         {
           "type": "Label",
+          "name": "VinInfo",
+          "caption": "",
+          "visible": false
+        },
+        {
+          "type": "Label",
           "caption": "2. „Änderungen übernehmen“ klicken, dann bei BMW anmelden:"
         },
         {
@@ -61,7 +67,7 @@
         {
           "type": "ValidationTextBox",
           "name": "LoginLink",
-          "caption": "Anmelde-Link (kopieren und im Browser öffnen)",
+          "caption": "Anmelde-Link (im Browser öffnen)",
           "value": "",
           "visible": false,
           "width": "620px"
@@ -146,7 +152,8 @@
               "save": true
             }
           ],
-          "values": []
+          "values": [],
+          "loadValuesFromConfiguration": false
         }
       ]
     },

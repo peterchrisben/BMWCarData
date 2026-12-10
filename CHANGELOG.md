@@ -2,6 +2,24 @@
 
 ## Version 1.0
 
+### Build 16 (10.12.2026)
+
+Vorbereitung für den Module Store.
+
+#### Geändert
+- **Werte auswählen:** Das Modul schreibt die Liste nicht mehr selbst in die Einstellungen. Sie wird beim Öffnen aus allen bekannten Werten aufgebaut, die gespeicherten Häkchen werden über den BMW-Schlüssel zugeordnet. Neue Werte erscheinen sofort in der Liste (vorher erst nach einigen Sekunden) und gelten als angezeigt.
+- **VIN:** Die automatisch ermittelte VIN wird intern gemerkt und unter dem Feld angezeigt. Das Feld „VIN“ ändert das Modul nicht mehr (leer = automatisch).
+- **Darstellungen:** Variablen bekommen ihre Darstellung nur noch auf Modul-Ebene und nur, wenn sie sich ändert (z. B. Deutsch an/aus, kPa → bar). Eigene Darstellungen bleiben erhalten. Beim ersten Übernehmen nach dem Update werden die Darstellungen einmal neu gesetzt; Variablen behalten ID, Archiv und Verknüpfungen.
+- Zahlenwerte, die einmal Nachkommastellen hatten, behalten sie in der Anzeige.
+- Ja/Nein-Darstellungen mit vollständigen Farbangaben (für die Symcon-App).
+- Beschriftung „Anmelde-Link“ gekürzt (Symcon 9.1).
+
+#### Neu
+- **Wartezeit nach Fehlschlägen:** Lehnt BMW die Anmeldung am Stream ab oder antwortet nicht, wartet das Modul zunehmend länger (30 s, 1 min, 2 min, dann alle 5 min).
+
+#### Dokumentation
+- README: Einschränkungen (ein Fahrzeug pro BMW ID, kein zweiter CarData-Stream auf demselben Konto), Installation über den Module Store.
+
 ### Build 15 (10.12.2026)
 
 #### Geändert

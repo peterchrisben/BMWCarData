@@ -37,6 +37,10 @@ class BMWCarData extends IPSModule
 
     private const OUTAGE_WARN_AFTER = 600;   // eigene Warnung, wenn der Stream länger als 10 Minuten weg ist
 
+    // Wartezeit vor dem nächsten Anmeldeversuch am Stream nach Fehlschlägen (Sekunden) – schnelle
+    // Wiederholungen können bei BMW zur Sperre des Kontos führen
+    private const RETRY_DELAYS = [30, 60, 120, 300];
+
     // Werte der Variable „Verbindung“
     private const CONN_CONNECTED  = 0;
     private const CONN_CONNECTING = 1;
@@ -76,6 +80,7 @@ class BMWCarData extends IPSModule
         $this->RegisterAttributeString('ApiTried', '{}');
         $this->RegisterAttributeString('Outage', '');       // offene Störung des Streams (für die grüne Meldung, auch nach Neustart)
         $this->RegisterAttributeString('LoginAlarm', '');   // offene Warnung zur Anmeldung
+        $this->RegisterAttributeString('DetectedVIN', '');  // automatisch erkannte VIN (Feld „VIN“ leer = diese verwenden)
         $this->RegisterAttributeString('ContainerSig', '');
         $this->RegisterAttributeInteger('LastAutoFetch', 0);
 
@@ -84,7 +89,6 @@ class BMWCarData extends IPSModule
         $this->RegisterTimer('KeepAlive', 0, 'BMWCD_KeepAlive($_IPS[\'TARGET\']);');
         $this->RegisterTimer('AutoFetch', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'AutoFetch\', \'regelmäßig\');');
         $this->RegisterTimer('EventFetch', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'AutoFetch\', \'Ereignis\');');
-        $this->RegisterTimer('SyncSelection', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'SyncSelection\', \'\');');
 
         $this->RequireParent(self::CLIENT_SOCKET);
     }
@@ -117,10 +121,6 @@ class BMWCarData extends IPSModule
             'DIGITS'       => 0
         ], 3);
         $this->RegisterVariableInteger('LastApiFetch', 'Letzter API-Abruf', '~UnixTimestamp', 4);
-        $this->SetTimerInterval('SyncSelection', 0);
-        if ($this->SyncValueSelection()) {
-            return;   // Liste wurde ergänzt – ApplyChanges läuft dadurch erneut
-        }
         $this->UpdateApiVariable();
         $this->RemoveHiddenVariables();
         $this->RestoreShownVariables();
@@ -238,6 +238,10 @@ class BMWCarData extends IPSModule
                 case 'VersionLine':
                     $item['caption'] = $this->VersionText();
                     break;
+                case 'VinInfo':
+                    $item['caption'] = $this->VinInfoText();
+                    $item['visible'] = $item['caption'] !== '';
+                    break;
                 case 'Overview':
                     $item['caption'] = $this->OverviewText();
                     break;
@@ -343,9 +347,7 @@ class BMWCarData extends IPSModule
     {
         switch ($Ident) {
             case 'SyncSelection':
-                $this->SetTimerInterval('SyncSelection', 0);
-                $this->SyncValueSelection();
-                break;
+                break;   // Timer bis Build 15 – ein noch anstehender Aufruf wird ignoriert
             case 'AutoFetch':
                 if ((string) $Value === 'Ereignis') {
                     $this->SetTimerInterval('EventFetch', 0);
@@ -452,8 +454,8 @@ class BMWCarData extends IPSModule
             $this->UpdateFormField('LoginLink', 'visible', false);
             $this->UpdateFormField('LoginState', 'caption', $this->LoginStateText());
 
-            if (trim($this->ReadPropertyString('VIN')) === '') {
-                $this->DetectVIN();          // setzt die VIN und ruft ApplyChanges auf
+            if ($this->EffectiveVIN() === '') {
+                $this->DetectVIN();          // merkt die VIN und ruft ApplyChanges auf
             } else {
                 $this->ApplyChanges();
             }
@@ -588,6 +590,7 @@ class BMWCarData extends IPSModule
             } elseif (time() - $sent > 20) {
                 // Anmeldung hängt → Verbindung komplett neu aufbauen (kein zweites CONNECT auf derselben Verbindung)
                 $this->MarkOutage('BMW antwortet nicht auf die Anmeldung', false);
+                $this->DelayNextConnect();
                 $this->Reconnect();
             }
             return false;
@@ -645,7 +648,7 @@ class BMWCarData extends IPSModule
     /** Alle angezeigten Werte über die API holen. Rückgabe: Anzahl Werte, -1 bei Fehler. */
     private function FetchAll(string $reason): int
     {
-        $vin = trim($this->ReadPropertyString('VIN'));
+        $vin = $this->EffectiveVIN();
         if ($vin === '' || !$this->EnsureAccessToken()) {
             $this->UpdateFormField('ApiResult', 'caption', 'Abruf nicht möglich: nicht angemeldet oder keine VIN.');
             return -1;
@@ -720,7 +723,10 @@ class BMWCarData extends IPSModule
         }
     }
 
-    /** Liest die Fahrzeuge des Kontos und trägt die erste VIN ein (1 API-Abruf). */
+    /**
+     * Liest die Fahrzeuge des Kontos und merkt sich die erste VIN (1 API-Abruf).
+     * Das Feld „VIN“ im Formular bleibt unverändert – es gehört dem Benutzer; leer = die erkannte VIN verwenden.
+     */
     public function DetectVIN(): bool
     {
         if (!$this->EnsureAccessToken()) {
@@ -747,9 +753,29 @@ class BMWCarData extends IPSModule
             $this->ApplyChanges();
             return false;
         }
-        IPS_SetProperty($this->InstanceID, 'VIN', $vins[0]);
-        IPS_ApplyChanges($this->InstanceID);
+        $this->WriteAttributeString('DetectedVIN', $vins[0]);
+        $this->UpdateFormField('VinInfo', 'caption', $this->VinInfoText());
+        $this->UpdateFormField('VinInfo', 'visible', true);
+        $this->ApplyChanges();
         return true;
+    }
+
+    /** Wirksame VIN: Eingabe im Formular, sonst die automatisch erkannte */
+    private function EffectiveVIN(): string
+    {
+        $vin = trim($this->ReadPropertyString('VIN'));
+        return $vin !== '' ? $vin : $this->ReadAttributeString('DetectedVIN');
+    }
+
+    private function VinInfoText(): string
+    {
+        $detected = $this->ReadAttributeString('DetectedVIN');
+        if (trim($this->ReadPropertyString('VIN')) !== '') {
+            return '';
+        }
+        return $detected !== ''
+            ? 'Fahrzeug automatisch erkannt: VIN ' . $detected
+            : 'Die VIN wird nach der Anmeldung automatisch aus dem BMW-Konto geholt.';
     }
 
     // ================================================================ intern: MQTT
@@ -765,6 +791,11 @@ class BMWCarData extends IPSModule
         if ($this->MqttConnected()) {
             return;   // ein zweites CONNECT auf derselben Verbindung beendet BMW sofort
         }
+        $retryAt = (int) $this->GetBuffer('RetryAt');
+        if ($retryAt > time()) {
+            $this->SendDebug('MQTT', 'nächster Anmeldeversuch nach Fehlschlag ab ' . date('H:i:s', $retryAt), 0);
+            return;   // die Verbindungsüberwachung versucht es danach erneut
+        }
         $keepAlive = $this->ReadPropertyInteger('KeepAlive');
         $variable = $this->Str('MQTT') . "\x04" . "\xC2" . pack('n', $keepAlive);   // Level 4, User+Passwort+CleanSession
         $payload = $this->Str($gcid) . $this->Str($gcid) . $this->Str($password);
@@ -775,7 +806,7 @@ class BMWCarData extends IPSModule
 
     private function StreamTopic(): string
     {
-        $vin = trim($this->ReadPropertyString('VIN'));
+        $vin = $this->EffectiveVIN();
         return $this->ReadAttributeString('GCID') . '/' . ($vin !== '' ? $vin : '+');
     }
 
@@ -798,6 +829,8 @@ class BMWCarData extends IPSModule
                     $this->SendDebug('MQTT', 'Verbunden', 0);
                     $this->SetMqttState(true);
                     $this->SetBuffer('AuthFails', '0');
+                    $this->SetBuffer('RetryStep', '0');
+                    $this->SetBuffer('RetryAt', '0');
                     $this->SetStatusIfChanged(102);
                     $this->MqttSubscribe();
                     $this->ClearOutage();
@@ -815,6 +848,7 @@ class BMWCarData extends IPSModule
                         }
                         $this->MarkOutage('BMW lehnt die Stream-Verbindung ab', true, ['refused' => true]);
                         $this->SetStatusIfChanged(self::ST_STREAM_REFUSED);
+                        $this->DelayNextConnect();
                     }
                 }
                 break;
@@ -852,7 +886,7 @@ class BMWCarData extends IPSModule
             return;
         }
         $vin = (string) ($data['vin'] ?? substr($topic, (int) strrpos($topic, '/') + 1));
-        $ownVin = trim($this->ReadPropertyString('VIN'));
+        $ownVin = $this->EffectiveVIN();
         if ($ownVin !== '' && $vin !== '' && strcasecmp($vin, $ownVin) !== 0) {
             return;
         }
@@ -927,6 +961,16 @@ class BMWCarData extends IPSModule
             $out .= chr($byte);
         } while ($length > 0);
         return $out;
+    }
+
+    /** Nach einem fehlgeschlagenen Anmeldeversuch länger warten: 30 s, 60 s, 2 min, dann alle 5 min */
+    private function DelayNextConnect(): void
+    {
+        $step = min((int) $this->GetBuffer('RetryStep'), count(self::RETRY_DELAYS) - 1);
+        $delay = self::RETRY_DELAYS[$step];
+        $this->SetBuffer('RetryStep', (string) ($step + 1));
+        $this->SetBuffer('RetryAt', (string) (time() + $delay));
+        $this->SendDebug('MQTT', 'Anmeldung fehlgeschlagen – nächster Versuch in ' . $delay . ' s', 0);
     }
 
     private function SetMqttState(bool $connected): void
@@ -1188,8 +1232,7 @@ class BMWCarData extends IPSModule
         }
 
         if ($knownChanged) {
-            $this->WriteAttributeString('Descriptors', json_encode($known));
-            $this->SetTimerInterval('SyncSelection', 5000);   // neue Werte in die Auswahlliste aufnehmen
+            $this->WriteAttributeString('Descriptors', json_encode($known));   // erscheinen damit auch in „Werte auswählen“
         }
         if ($created) {
             $this->SortValueVariables();
@@ -1250,20 +1293,32 @@ class BMWCarData extends IPSModule
         }
     }
 
-    /** Abgewählte Datenpunkte als Set [Schlüssel => true] – aus der Liste „Werte auswählen“ */
+    /**
+     * Abgewählte Datenpunkte als Set [Schlüssel => true] – aus der Liste „Werte auswählen“.
+     * Zuordnung immer über den BMW-Schlüssel, nie über die Zeilennummer. Was in der gespeicherten Liste fehlt
+     * (neue Werte, Liste noch nie gespeichert), gilt als angezeigt.
+     */
     private function HiddenDescriptors(): array
     {
         $hidden = [];
+        $listed = [];
         foreach ((array) json_decode($this->ReadPropertyString('ValueSelection'), true) as $row) {
-            if (is_array($row) && isset($row['Descriptor']) && empty($row['Show'])) {
-                $hidden[(string) $row['Descriptor']] = true;
+            if (!is_array($row) || !isset($row['Descriptor'])) {
+                continue;
+            }
+            $descriptor = (string) $row['Descriptor'];
+            $listed[$descriptor] = true;
+            if (empty($row['Show'])) {
+                $hidden[$descriptor] = true;
             }
         }
-        // Build 7 hat die Auswahl im Attribut gespeichert – einmalig übernehmen
+        // Build 7 hat die Auswahl im Attribut gespeichert – gilt nur, solange die Liste den Wert nicht enthält
         $old = $this->ReadAttributeString('HiddenValues');
         if ($old !== '' && $old !== '[]') {
             foreach ((array) json_decode($old, true) as $descriptor) {
-                $hidden[(string) $descriptor] = true;
+                if (!isset($listed[(string) $descriptor])) {
+                    $hidden[(string) $descriptor] = true;
+                }
             }
         }
         return $hidden;
@@ -1279,30 +1334,6 @@ class BMWCarData extends IPSModule
             return $ka <=> $kb;
         });
         return $descriptors;
-    }
-
-    /**
-     * Hält die gespeicherte Liste „Werte auswählen“ vollständig und in fester Reihenfolge.
-     * Symcon ordnet gespeicherte Zeilen und angezeigte Spalten nach Zeilennummer zu – deshalb muss die
-     * gespeicherte Liste immer genau dieselben Zeilen in derselben Reihenfolge haben wie die Anzeige.
-     * Gibt true zurück, wenn die Liste geändert wurde (dann läuft ApplyChanges erneut).
-     */
-    private function SyncValueSelection(): bool
-    {
-        $wanted = [];
-        foreach ($this->BuildValueRows(null) as $row) {
-            $wanted[] = ['Show' => $row['Show'], 'Descriptor' => $row['Descriptor']];
-        }
-        $current = (array) json_decode($this->ReadPropertyString('ValueSelection'), true);
-        $currentClean = array_map(fn($r) => ['Show' => (bool) ($r['Show'] ?? true), 'Descriptor' => (string) ($r['Descriptor'] ?? '')], $current);
-        $migrated = $this->ReadAttributeString('HiddenValues') !== '' && $this->ReadAttributeString('HiddenValues') !== '[]';
-        if ($currentClean === $wanted && !$migrated) {
-            return false;
-        }
-        $this->WriteAttributeString('HiddenValues', '[]');
-        IPS_SetProperty($this->InstanceID, 'ValueSelection', json_encode($wanted));
-        IPS_ApplyChanges($this->InstanceID);
-        return true;
     }
 
     /** Letzten Wert eines ausgeblendeten Datenpunkts merken (nur schreiben, wenn er sich ändert) */
@@ -1384,7 +1415,7 @@ class BMWCarData extends IPSModule
     /** Bestimmte Werte einmalig über die API holen (temporärer Container, 3 API-Abrufe) */
     private function FetchDescriptors(array $descriptors): int
     {
-        $vin = trim($this->ReadPropertyString('VIN'));
+        $vin = $this->EffectiveVIN();
         if ($vin === '' || $this->ApiCallsLeft() < 3 || !$this->EnsureAccessToken()) {
             return 0;
         }
@@ -1493,31 +1524,18 @@ class BMWCarData extends IPSModule
     }
 
     /** Darstellung einer Zahlen-Variable aktualisieren, wenn sie nicht mehr passt (z. B. kPa → bar) */
-    private function EnsureFloatPresentation(string $descriptor, string $ident, ?string $unit, $sample, bool $force = false): void
+    private function EnsureFloatPresentation(string $descriptor, string $ident, ?string $unit, $sample): void
     {
         $varID = $this->VarID($ident);
         if (!$varID || IPS_GetVariable($varID)['VariableType'] !== VARIABLETYPE_FLOAT) {
             return;
         }
-        $wanted = $this->FloatPresentation($descriptor, $unit, $sample);
+        // Einmal mit Nachkommastellen gesehen → Nachkommastellen behalten (sonst springt die Darstellung hin und her)
         $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
-        $applied = $meta[$descriptor]['ps'] ?? null;
-        $key = $wanted['SUFFIX'] . '|' . $wanted['DIGITS'];
-        if (!$force && $applied === $key) {
-            return;
+        if (!empty($meta[$descriptor]['nf'])) {
+            $sample = 1.5;
         }
-        if ($applied === null && !$force) {
-            // Variable ist schon passend angelegt – nur merken
-            $meta[$descriptor]['ps'] = $key;
-            $this->WriteAttributeString('Meta', json_encode($meta));
-            if (!$this->IsPressureInBar($unit)) {
-                return;
-            }
-        }
-        $this->SetVarPresentation($varID, $wanted);
-        $meta[$descriptor]['ps'] = $key;
-        $this->WriteAttributeString('Meta', json_encode($meta));
-        $this->SendDebug('Darstellung', IPS_GetName($varID) . ' →' . $wanted['SUFFIX'], 0);
+        $this->MaintainPresentation($ident, $descriptor, $this->FloatPresentation($descriptor, $unit, $sample));
     }
 
     /** Reifendruck: BMW liefert kPa, angezeigt wird bar (bei „Namen und Werte auf Deutsch“) */
@@ -1542,6 +1560,9 @@ class BMWCarData extends IPSModule
             $new['v'] = $value + 0;   // Rohwert in kPa, damit Umschalten bar/kPa sofort wirkt
         }
         $new['n'] = is_int($value) ? 'i' : (is_float($value) ? 'f' : ($new['n'] ?? ''));
+        if (is_float($value) && floor($value) != $value) {
+            $new['nf'] = true;   // hat Nachkommastellen
+        }
         if ($new !== $entry) {
             $meta[$descriptor] = $new;
             $this->WriteAttributeString('Meta', json_encode($meta));
@@ -1596,7 +1617,7 @@ class BMWCarData extends IPSModule
             // Darstellung / Wert
             $type = IPS_GetVariable($varID)['VariableType'];
             if ($type === VARIABLETYPE_BOOLEAN) {
-                $this->SetVarPresentation($varID, $this->BoolPresentation($descriptor));
+                $this->MaintainPresentation($ident, $descriptor, $this->BoolPresentation($descriptor));
             } elseif ($type === VARIABLETYPE_FLOAT && in_array($meta[$descriptor]['n'] ?? '', ['i', 'f'], true)) {
                 // nur wenn Zahlentyp bekannt ist – sonst bleibt die Darstellung bis zum nächsten Wert unverändert
                 $sample = $meta[$descriptor]['n'] === 'i' ? 1 : 1.5;
@@ -1725,49 +1746,84 @@ class BMWCarData extends IPSModule
         return '{485D0419-BE97-4548-AA9C-C083EB82E61E}';
     }
 
-    /** Wert-Variable anlegen (im Themen-Ordner oder direkt unter der Instanz) */
+    /**
+     * Wert-Variable anlegen: immer über RegisterVariable* direkt unter der Instanz (Darstellung auf Modul-Ebene,
+     * die eigene Darstellung des Benutzers bleibt unberührt), danach in den Themen-Ordner verschieben.
+     */
     private function CreateVar(string $ident, string $name, int $type, $presentation, string $descriptor): int
     {
+        $this->RegisterByType($ident, $name, $type, $presentation);
+        $id = $this->VarID($ident);
+        $this->RememberPresentation($descriptor, $ident, $presentation);
         $parent = $this->ParentFor($descriptor);
-        if ($parent === $this->InstanceID) {
-            switch ($type) {
-                case VARIABLETYPE_BOOLEAN:
-                    $this->RegisterVariableBoolean($ident, $name, $presentation, 9000);
-                    break;
-                case VARIABLETYPE_INTEGER:
-                    $this->RegisterVariableInteger($ident, $name, $presentation, 9000);
-                    break;
-                case VARIABLETYPE_FLOAT:
-                    $this->RegisterVariableFloat($ident, $name, $presentation, 9000);
-                    break;
-                default:
-                    $this->RegisterVariableString($ident, $name, $presentation, 9000);
-            }
-            return $this->VarID($ident);
+        if ($id && $parent !== $this->InstanceID) {
+            IPS_SetParent($id, $parent);   // ID, Archiv und Verknüpfungen bleiben erhalten
         }
-        $id = IPS_CreateVariable($type);
-        IPS_SetParent($id, $parent);
-        IPS_SetIdent($id, $ident);
-        IPS_SetName($id, $name);
-        IPS_SetPosition($id, 9000);
-        $this->SetVarPresentation($id, $presentation);
         return $id;
     }
 
-    /** Darstellung setzen: Array = Darstellung, String = Profil (z. B. ~Switch), '' = keine */
-    private function SetVarPresentation(int $id, $presentation): void
+    /** Profil (String, z. B. ~Switch) oder Darstellung (Array) über RegisterVariable* setzen */
+    private function RegisterByType(string $ident, string $name, int $type, $presentation): void
     {
-        try {
-            if (is_array($presentation)) {
-                IPS_SetVariableCustomProfile($id, '');
-                IPS_SetVariableCustomPresentation($id, $presentation);
-            } else {
-                IPS_SetVariableCustomPresentation($id, []);
-                IPS_SetVariableCustomProfile($id, (string) $presentation);
-            }
-        } catch (Throwable $e) {
-            $this->LogMessage('Darstellung von ' . IPS_GetName($id) . ' konnte nicht gesetzt werden: ' . $e->getMessage(), KL_WARNING);
+        switch ($type) {
+            case VARIABLETYPE_BOOLEAN:
+                $this->RegisterVariableBoolean($ident, $name, $presentation, 9000);
+                break;
+            case VARIABLETYPE_INTEGER:
+                $this->RegisterVariableInteger($ident, $name, $presentation, 9000);
+                break;
+            case VARIABLETYPE_FLOAT:
+                $this->RegisterVariableFloat($ident, $name, $presentation, 9000);
+                break;
+            default:
+                $this->RegisterVariableString($ident, $name, $presentation, 9000);
         }
+    }
+
+    /**
+     * Darstellung einer vorhandenen Wert-Variable nur dann neu setzen, wenn sie sich geändert hat.
+     * RegisterVariable* findet die Variable nur direkt unter der Instanz – liegt sie in einem Themen-Ordner,
+     * wird sie dafür kurz zurückgeholt und danach wieder einsortiert. Name und Position bleiben unverändert.
+     */
+    private function MaintainPresentation(string $ident, string $descriptor, $presentation): void
+    {
+        $varID = $this->VarID($ident);
+        if (!$varID) {
+            return;
+        }
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        if (($meta[$descriptor]['ps'] ?? null) === $this->PresentationKey($presentation)) {
+            return;
+        }
+        $parent = IPS_GetParent($varID);
+        if ($parent !== $this->InstanceID) {
+            IPS_SetParent($varID, $this->InstanceID);
+        }
+        $this->RegisterByType($ident, IPS_GetName($varID), IPS_GetVariable($varID)['VariableType'], $presentation);
+        if ($parent !== $this->InstanceID) {
+            IPS_SetParent($varID, $parent);
+        }
+        $this->RememberPresentation($descriptor, $ident, $presentation);
+        $this->SendDebug('Darstellung', IPS_GetName($varID) . ' aktualisiert', 0);
+    }
+
+    /** Merkt die gesetzte Darstellung je Datenpunkt (nur für die Wert-Variable, nicht für „(Zeitpunkt)“) */
+    private function RememberPresentation(string $descriptor, string $ident, $presentation): void
+    {
+        if ($ident !== BMWCarDataDescriptors::Ident($descriptor)) {
+            return;
+        }
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        $key = $this->PresentationKey($presentation);
+        if (($meta[$descriptor]['ps'] ?? null) !== $key) {
+            $meta[$descriptor]['ps'] = $key;
+            $this->WriteAttributeString('Meta', json_encode($meta));
+        }
+    }
+
+    private function PresentationKey($presentation): string
+    {
+        return md5(json_encode($presentation));
     }
 
     private function DeleteVar(string $ident): void
@@ -2066,7 +2122,7 @@ class BMWCarData extends IPSModule
         if ($this->ReadAttributeString('RefreshToken') === '') {
             return 'Status: nicht angemeldet';
         }
-        $vin = trim($this->ReadPropertyString('VIN'));
+        $vin = $this->EffectiveVIN();
         return 'Status: angemeldet' . ($vin !== '' ? ' – Fahrzeug ' . $vin : ' – VIN noch unbekannt')
             . ' – Token gültig bis ' . date('H:i', $this->ReadAttributeInteger('TokenExpires')) . ' Uhr (wird automatisch erneuert)';
     }
