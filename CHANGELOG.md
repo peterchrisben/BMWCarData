@@ -2,6 +2,11 @@
 
 ## Version 1.0
 
+### Build 15 (10.12.2026)
+
+#### Geändert
+- „Anmeldung bei BMW erfolgreich“ erscheint jetzt lila als Benachrichtigung im Statusprotokoll (vorher nur in der Logdatei).
+
 ### Build 14 (08.12.2026)
 
 #### Behoben

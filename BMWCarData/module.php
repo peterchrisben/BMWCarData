@@ -446,7 +446,7 @@ class BMWCarData extends IPSModule
             $this->WriteAttributeString('DeviceLogin', '');
             $this->StoreTokens($data);
             if (!$this->ClearLoginAlarm()) {
-                $this->LogMessage('BMW CarData: Anmeldung bei BMW erfolgreich.', KL_MESSAGE);
+                $this->LogMessage('BMW CarData: Anmeldung bei BMW erfolgreich.', KL_NOTIFY);   // KL_MESSAGE zeigt das Statusprotokoll nicht
             }
             $this->UpdateFormField('LoginHint', 'visible', false);
             $this->UpdateFormField('LoginLink', 'visible', false);
