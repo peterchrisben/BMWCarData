@@ -25,6 +25,8 @@ class BMWCarData extends IPSModule
     private const STREAM_HOST   = 'customer.streaming-cardata.bmwgroup.com';
     private const STREAM_PORT   = 9000;
 
+    private const ARCHIVE_CONTROL = '{43192F0B-135B-4CE7-A0A7-1475603F3060}';
+
     private const CONTAINER_NAME = 'Symcon BMWCarData';
     private const API_DAY_LIMIT  = 50;
 
@@ -1185,7 +1187,7 @@ class BMWCarData extends IPSModule
             $unit = isset($entry['unit']) ? (string) $entry['unit'] : null;
             $ident = BMWCarDataDescriptors::Ident($descriptor);
 
-            if (isset($hidden[$descriptor])) {
+            if (isset($hidden[$descriptor]) && !$this->IsArchived($this->VarID($ident))) {
                 $this->StashValue($descriptor, $value, $unit);   // aktuell halten, falls wieder angezeigt
                 continue;   // vom Benutzer abgewählt
             }
@@ -1445,11 +1447,15 @@ class BMWCarData extends IPSModule
         foreach (array_keys($this->HiddenDescriptors()) as $descriptor) {
             $ident = BMWCarDataDescriptors::Ident($descriptor);
             $varID = $this->VarID($ident);
+            if ($this->IsArchived($varID)) {
+                continue;   // archivierte Variable nie löschen – sonst wären die aufgezeichneten Daten weg
+            }
             if ($varID) {
                 $this->StashValue($descriptor, $this->RawValueOf($descriptor, $varID), $meta[$descriptor]['u'] ?? null);
             }
-            foreach ([$ident, $ident . '_T'] as $id) {
-                $this->DeleteVar($id);
+            $this->DeleteVar($ident);
+            if (!$this->IsArchived($this->VarID($ident . '_T'))) {
+                $this->DeleteVar($ident . '_T');
             }
         }
     }
@@ -1466,16 +1472,28 @@ class BMWCarData extends IPSModule
         foreach ($this->SortedDescriptors($known) as $descriptor) {
             $group = BMWCarDataDescriptors::Group($descriptor);
             $varID = $this->VarID(BMWCarDataDescriptors::Ident($descriptor));
+            $archived = $this->IsArchived($varID);
             $rows[] = [
                 'Show'       => $force ?? !isset($hidden[$descriptor]),
                 'Group'      => BMWCarDataDescriptors::GROUPS[$group],
                 'Name'       => $varID ? IPS_GetName($varID) : BMWCarDataDescriptors::Name($descriptor),
                 'Value'      => $varID ? GetValueFormatted($varID) : '–',
                 'Seen'       => isset($seen[$descriptor]) ? date('d.m. H:i', (int) $seen[$descriptor]) : '–',
+                'Archive'    => !$archived ? '' : (isset($hidden[$descriptor]) ? 'archiviert – bleibt erhalten' : 'archiviert'),
                 'Descriptor' => $descriptor
             ];
         }
         return $rows;
+    }
+
+    /** Wird die Variable archiviert? Nur lesen – die Archivierung gehört dem Benutzer. */
+    private function IsArchived(int $varID): bool
+    {
+        if ($varID <= 0) {
+            return false;
+        }
+        $archives = IPS_GetInstanceListByModuleID(self::ARCHIVE_CONTROL);
+        return count($archives) > 0 && (bool) @AC_GetLoggingStatus($archives[0], $varID);
     }
 
     private function SetPositionIfChanged(int $objectID, int $position): void

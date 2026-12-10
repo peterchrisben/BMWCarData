@@ -89,6 +89,10 @@
           "caption": "Häkchen raus und „Änderungen übernehmen“ = Variable wird gelöscht und der Wert ignoriert. Häkchen rein = Variable kommt sofort mit dem zuletzt bekannten Wert zurück (sonst mit dem nächsten Wert von BMW). Am BMW-Datenstream musst du nichts ändern."
         },
         {
+          "type": "Label",
+          "caption": "Archivierte Variablen werden nie gelöscht, auch ohne Häkchen – sie bleiben und werden weiter aktualisiert. Zum Entfernen erst die Archivierung ausschalten."
+        },
+        {
           "type": "RowLayout",
           "items": [
             {
@@ -142,6 +146,12 @@
               "caption": "Zuletzt vom Stream",
               "name": "Seen",
               "width": "150px",
+              "add": ""
+            },
+            {
+              "caption": "Archiv",
+              "name": "Archive",
+              "width": "200px",
               "add": ""
             },
             {

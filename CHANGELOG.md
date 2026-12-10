@@ -15,6 +15,7 @@ Vorbereitung für den Module Store.
 - Beschriftung „Anmelde-Link“ gekürzt (Symcon 9.1).
 
 #### Neu
+- **Archiv-Schutz in „Werte auswählen“:** Eine archivierte Variable wird ohne Häkchen nicht mehr gelöscht (vorher gingen damit die aufgezeichneten Daten verloren). Sie bleibt und wird weiter aktualisiert; die neue Spalte „Archiv“ zeigt „archiviert – bleibt erhalten“. Zum Entfernen erst die Archivierung ausschalten.
 - **Wartezeit nach Fehlschlägen:** Lehnt BMW die Anmeldung am Stream ab oder antwortet nicht, wartet das Modul zunehmend länger (30 s, 1 min, 2 min, dann alle 5 min).
 
 #### Dokumentation
