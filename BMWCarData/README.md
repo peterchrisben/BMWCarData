@@ -1,4 +1,4 @@
-# BMW CarData (Instanz)
+# BMW Data Stream (Instanz)
 
 Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hintergründe: siehe [README der Bibliothek](../README.md).
 

@@ -1,6 +1,6 @@
-# BMWCarData
+# BMW Data Stream (BMWCarData)
 
-Aktuelle Version: 1.0 (Build 18)
+Aktuelle Version: 1.0 (Build 19)
 
 Fahrzeugdaten von BMW (und MINI) **live** in Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
@@ -30,7 +30,7 @@ Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 
 ## Installation
 
-Über den **Module Store** in der Verwaltungskonsole: nach **„BMW CarData Live“** suchen und installieren (Beta-Kanal). Nicht zu verwechseln mit dem Modul „BMW CarData“ eines anderen Entwicklers – beide nicht gleichzeitig mit derselben BMW ID betreiben.
+Über den **Module Store** in der Verwaltungskonsole: nach **„BMW Data Stream“** suchen und installieren (Beta-Kanal). Nicht zu verwechseln mit dem Modul „BMW CarData“ eines anderen Entwicklers – beide nicht gleichzeitig mit derselben BMW ID betreiben.
 
 ## Einrichtung
 
@@ -76,7 +76,7 @@ Die Client ID gibt es nicht in der My-BMW-App, sondern nur auf der Webseite.
 
 ### 2. In Symcon
 
-1. Instanz **BMW CarData** hinzufügen. Der benötigte Client Socket wird automatisch angelegt und eingerichtet.
+1. Instanz **BMW Data Stream** hinzufügen. Der benötigte Client Socket wird automatisch angelegt und eingerichtet.
 2. **Client ID** eintragen → Änderungen übernehmen.
 3. **Bei BMW anmelden** klicken. Es erscheinen ein Code und ein Link.
 4. Link im Browser öffnen, mit der BMW ID anmelden und den Code bestätigen.

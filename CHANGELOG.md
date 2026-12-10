@@ -2,6 +2,11 @@
 
 ## Version 1.0
 
+### Build 19 (10.12.2026)
+
+#### Geändert
+- Neuer Name **„BMW Data Stream“** – im Module Store, im Dialog „Instanz hinzufügen“ und am Anfang der Log-Meldungen („BMW Data Stream: …“). So ist das Modul klar vom Modul „BMW CarData“ eines anderen Entwicklers zu unterscheiden. Bestehende Instanzen behalten ihren Namen; Bibliothek und Befehle (BMWCD_…) bleiben gleich.
+
 ### Build 18 (10.12.2026)
 
 #### Geändert

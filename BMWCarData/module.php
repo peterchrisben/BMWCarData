@@ -5,7 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../libs/BMWCarDataDescriptors.php';
 
 /**
- * BMW CarData – Fahrzeugdaten live per BMW CarData Streaming (MQTT) in Symcon.
+ * BMW Data Stream – Fahrzeugdaten live per BMW CarData Streaming (MQTT) in Symcon.
  *
  * Aufbau: Client Socket (TLS, customer.streaming-cardata.bmwgroup.com:9000) → diese Instanz.
  * Das MQTT-Protokoll (3.1.1) ist hier im Modul umgesetzt, damit das Passwort (id_token),
@@ -401,7 +401,7 @@ class BMWCarData extends IPSModule
         if ($code !== 200 || !is_array($data) || !isset($data['device_code'], $data['user_code'])) {
             $text = 'Anmeldung konnte nicht gestartet werden (HTTP ' . $code . '). ' . $this->ErrorText($data)
                 . ' Ist der CarData Client im BMW-Portal aktiv und die Client ID richtig?';
-            $this->LogMessage('BMW CarData: ' . $text, KL_WARNING);
+            $this->LogMessage('BMW Data Stream: ' . $text, KL_WARNING);
             $this->SetLoginAlarm('Anmeldung');
             $this->UpdateFormField('LoginHint', 'visible', true);
             $this->UpdateFormField('LoginHint', 'caption', $text);
@@ -461,7 +461,7 @@ class BMWCarData extends IPSModule
             $this->WriteAttributeString('DeviceLogin', '');
             $this->StoreTokens($data);
             if (!$this->ClearLoginAlarm()) {
-                $this->LogMessage('BMW CarData: Anmeldung bei BMW erfolgreich.', KL_NOTIFY);   // KL_MESSAGE zeigt das Statusprotokoll nicht
+                $this->LogMessage('BMW Data Stream: Anmeldung bei BMW erfolgreich.', KL_NOTIFY);   // KL_MESSAGE zeigt das Statusprotokoll nicht
             }
             $this->UpdateFormField('LoginHint', 'visible', false);
             $this->UpdateFormField('LoginLink', 'visible', false);
@@ -488,7 +488,7 @@ class BMWCarData extends IPSModule
                 $this->SetTimerInterval('LoginPoll', 0);
                 $this->WriteAttributeString('DeviceLogin', '');
                 $text = 'Anmeldung fehlgeschlagen: ' . $this->ErrorText($data) . ' Bitte erneut auf „Bei BMW anmelden“ klicken.';
-                $this->LogMessage('BMW CarData: ' . $text, KL_WARNING);
+                $this->LogMessage('BMW Data Stream: ' . $text, KL_WARNING);
                 $this->SetLoginAlarm('Anmeldung');
                 $this->UpdateFormField('LoginHint', 'caption', $text);
                 $this->SetStatusIfChanged($this->ReadAttributeString('RefreshToken') === '' ? self::ST_LOGIN_NEEDED : 102);
@@ -530,7 +530,7 @@ class BMWCarData extends IPSModule
 
             if ($code >= 400 && $code < 500) {
                 // Refresh Token ungültig → neu anmelden
-                $this->LogMessage('BMW CarData: Token-Erneuerung abgelehnt (' . $this->ErrorText($data) . '). Bitte in der Instanz neu bei BMW anmelden.', KL_ERROR);
+                $this->LogMessage('BMW Data Stream: Token-Erneuerung abgelehnt (' . $this->ErrorText($data) . '). Bitte in der Instanz neu bei BMW anmelden.', KL_ERROR);
                 $this->SetLoginAlarm('Token');
                 $this->WriteAttributeString('RefreshToken', '');
                 $this->StopAll();
@@ -858,7 +858,7 @@ class BMWCarData extends IPSModule
                     } else {
                         $outage = $this->ReadOutage();
                         if (!($outage['refused'] ?? false)) {   // nur einmal je Störung melden
-                            $this->LogMessage('BMW CarData: Stream lehnt die Verbindung ab (Code ' . $rc . '). Ist „CarData Streaming“ im BMW-Portal aktiviert?', KL_WARNING);
+                            $this->LogMessage('BMW Data Stream: Stream lehnt die Verbindung ab (Code ' . $rc . '). Ist „CarData Streaming“ im BMW-Portal aktiviert?', KL_WARNING);
                         }
                         $this->MarkOutage('BMW lehnt die Stream-Verbindung ab', true, ['refused' => true]);
                         $this->SetStatusIfChanged(self::ST_STREAM_REFUSED);
@@ -1090,7 +1090,7 @@ class BMWCarData extends IPSModule
         $this->WriteAttributeString('Outage', '');
         if (($outage['logged'] ?? false) || ($outage['warned'] ?? false)) {
             $since = (int) ($outage['since'] ?? time());
-            $this->LogResolved('BMW CarData: Stream wieder verbunden – alles läuft wieder (unterbrochen seit '
+            $this->LogResolved('BMW Data Stream: Stream wieder verbunden – alles läuft wieder (unterbrochen seit '
                 . $this->SinceText($since) . ', ' . $this->DurationText(time() - $since) . ')');
         }
         $this->SendDebug('Störung', 'erledigt', 0);
@@ -1121,7 +1121,7 @@ class BMWCarData extends IPSModule
         }
         $outage['warned'] = true;
         $this->WriteAttributeString('Outage', json_encode($outage));
-        $this->LogMessage('BMW CarData: Verbindung zum BMW-Stream seit ' . $this->SinceText($since)
+        $this->LogMessage('BMW Data Stream: Verbindung zum BMW-Stream seit ' . $this->SinceText($since)
             . ' unterbrochen (' . ($outage['reason'] ?? '') . ') – das Modul versucht es weiter.', KL_WARNING);
         $this->SetStatusIfChanged(self::ST_STREAM_DOWN);
     }
@@ -1138,7 +1138,7 @@ class BMWCarData extends IPSModule
             return false;
         }
         $this->WriteAttributeString('LoginAlarm', '');
-        $this->LogResolved('BMW CarData: Anmeldung bei BMW wieder gültig – alles läuft wieder.');
+        $this->LogResolved('BMW Data Stream: Anmeldung bei BMW wieder gültig – alles läuft wieder.');
         return true;
     }
 
