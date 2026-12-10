@@ -37,6 +37,12 @@ class BMWCarData extends IPSModule
     private const ST_LOGIN_PENDING  = 204;
     private const ST_STREAM_DOWN    = 205;
 
+    private const NAME_LAST_LIVE = 'Zuletzt live vom Auto';
+
+    // Zeitstempel eines API-Werts höchstens so viele Sekunden vor der Abfrage = von BMW berechnet, nicht gemessen
+    private const CALC_WINDOW = 5;
+    private const CALC_CONFIRM = 2;   // so oft beobachtet → Wert gilt als berechnet, keine Zeitpunkt-Variable
+
     private const OUTAGE_WARN_AFTER = 600;   // eigene Warnung, wenn der Stream länger als 10 Minuten weg ist
 
     // Wartezeit vor dem nächsten Anmeldeversuch am Stream nach Fehlschlägen (Sekunden) – schnelle
@@ -116,7 +122,11 @@ class BMWCarData extends IPSModule
             $this->UnregisterVariable('StreamConnected');   // ersetzt durch „Verbindung“ (Build 11)
         }
         $this->RegisterVariableInteger('Connection', 'Verbindung', $this->ConnectionPresentation(), 1);
-        $this->RegisterVariableInteger('LastMessage', 'Letzte Daten', '~UnixTimestamp', 2);
+        $this->RegisterVariableInteger('LastMessage', self::NAME_LAST_LIVE, '~UnixTimestamp', 2);
+        $lastID = $this->GetIDForIdent('LastMessage');
+        if (IPS_GetName($lastID) === 'Letzte Daten') {
+            IPS_SetName($lastID, self::NAME_LAST_LIVE);   // alter automatischer Name (bis Build 16); eigene Namen bleiben
+        }
         $this->RegisterVariableInteger('ApiCallsLeft', 'API-Abrufe heute übrig', [
             'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
             'SUFFIX'       => ' von ' . self::API_DAY_LIMIT,
@@ -125,6 +135,7 @@ class BMWCarData extends IPSModule
         $this->RegisterVariableInteger('LastApiFetch', 'Letzter API-Abruf', '~UnixTimestamp', 4);
         $this->UpdateApiVariable();
         $this->RemoveHiddenVariables();
+        $this->RemoveTimeVariables();
         $this->RestoreShownVariables();
         $this->ArrangeGroupFolders();
         $this->ApplyTranslation();
@@ -660,6 +671,7 @@ class BMWCarData extends IPSModule
             $this->UpdateFormField('ApiResult', 'caption', 'Abruf nicht möglich: Daten-Container konnte nicht angelegt werden (siehe Debug).');
             return -1;
         }
+        $fetchedAt = time();
         [$code, $data] = $this->ApiRequest('GET', '/customers/vehicles/' . rawurlencode($vin) . '/telematicData?containerId=' . rawurlencode($containerID));
         if ($code === 404 || ($code === 400 && strpos(json_encode($data), 'CU-105') !== false)) {
             $this->WriteAttributeString('ContainerID', '');   // Container ungültig → beim nächsten Mal neu anlegen
@@ -670,7 +682,7 @@ class BMWCarData extends IPSModule
             return -1;
         }
         $values = $data['telematicData'] ?? ($data['data'] ?? []);
-        $count = is_array($values) ? $this->ProcessValues($values, false) : 0;
+        $count = is_array($values) ? $this->ProcessValues($values, false, $fetchedAt) : 0;
         $this->SetValue('LastApiFetch', time());
         $this->SendDebug('API', 'Abruf (' . $reason . '): ' . $count . ' Werte', 0);
         return $count;
@@ -1022,7 +1034,8 @@ class BMWCarData extends IPSModule
     /** Variable „Verbindung“ auf den aktuellen Stand bringen */
     private function UpdateConnection(): void
     {
-        if (!@$this->GetIDForIdent('Connection')) {
+        $connID = (int) @$this->GetIDForIdent('Connection');
+        if ($connID <= 0) {
             return;
         }
         if ($this->ReadAttributeString('RefreshToken') === '') {
@@ -1034,8 +1047,8 @@ class BMWCarData extends IPSModule
         } else {
             $state = self::CONN_CONNECTING;
         }
-        if ($this->GetValue('Connection') !== $state) {
-            $this->SetValue('Connection', $state);
+        if (GetValue($connID) !== $state) {
+            SetValue($connID, $state);
         }
     }
 
@@ -1164,7 +1177,8 @@ class BMWCarData extends IPSModule
     // ================================================================ intern: Werte → Variablen
 
     /** Verarbeitet {Schlüssel: {value, unit, timestamp}} und gibt die Anzahl verarbeiteter Werte zurück. */
-    private function ProcessValues(array $values, bool $live = true): int
+    /** $fetchedAt = Zeitpunkt der API-Abfrage (null = Stream oder gemerkte Werte) */
+    private function ProcessValues(array $values, bool $live = true, ?int $fetchedAt = null): int
     {
         $create = $this->ReadPropertyBoolean('CreateVariables');
         $showTime = $this->ReadPropertyBoolean('ShowValueTime');
@@ -1217,7 +1231,7 @@ class BMWCarData extends IPSModule
 
             if ($showTime && isset($entry['timestamp'])) {
                 $ts = strtotime((string) $entry['timestamp']);
-                if ($ts !== false) {
+                if ($ts !== false && $this->IsMeasuredTime($descriptor, $ts, $fetchedAt)) {
                     $tIdent = $ident . '_T';
                     if (!$this->VarID($tIdent)) {
                         $tName = BMWCarDataDescriptors::Name($descriptor, $this->ReadPropertyBoolean('Translate')) . ' (Zeitpunkt)';
@@ -1244,6 +1258,55 @@ class BMWCarData extends IPSModule
             $this->SetBuffer('Seen', json_encode($seen));
         }
         return $count;
+    }
+
+    /**
+     * Ist der Zeitstempel von BMW eine echte Messzeit? Berechnete Werte (z. B. Prognosen) stempelt BMW bei der
+     * API-Abfrage mit der Abfragezeit – der Zeitpunkt sagt dann nichts über das Alter der Daten.
+     * Einmal so beobachtet: diesmal keinen Zeitpunkt schreiben (das Auto könnte gerade auch wirklich gemessen haben).
+     * Mehrfach so beobachtet: Wert gilt als berechnet, die Zeitpunkt-Variable wird entfernt (außer sie wird archiviert).
+     */
+    private function IsMeasuredTime(string $descriptor, int $ts, ?int $fetchedAt): bool
+    {
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        $hits = (int) ($meta[$descriptor]['calc'] ?? 0);
+        if ($fetchedAt !== null) {
+            $new = $ts >= $fetchedAt - self::CALC_WINDOW ? $hits + 1 : 0;
+            if ($new !== $hits) {
+                $meta[$descriptor]['calc'] = $new;
+                $this->WriteAttributeString('Meta', json_encode($meta));
+                $hits = $new;
+                if ($hits >= self::CALC_CONFIRM) {
+                    $this->SendDebug('Zeitpunkt', $descriptor . ': von BMW berechnet – kein Zeitpunkt', 0);
+                    $this->RemoveTimeVariable($descriptor);
+                }
+            }
+            if ($ts >= $fetchedAt - self::CALC_WINDOW) {
+                return false;
+            }
+        }
+        return $hits < self::CALC_CONFIRM;
+    }
+
+    /** Zeitpunkt-Variablen entfernen: alle, wenn „Zeitpunkt anlegen“ aus ist, sonst die der berechneten Werte */
+    private function RemoveTimeVariables(): void
+    {
+        $showTime = $this->ReadPropertyBoolean('ShowValueTime');
+        $meta = json_decode($this->ReadAttributeString('Meta'), true) ?: [];
+        foreach ((array) json_decode($this->ReadAttributeString('Descriptors'), true) as $descriptor) {
+            if (!$showTime || (int) ($meta[$descriptor]['calc'] ?? 0) >= self::CALC_CONFIRM) {
+                $this->RemoveTimeVariable((string) $descriptor);
+            }
+        }
+    }
+
+    private function RemoveTimeVariable(string $descriptor): void
+    {
+        $tIdent = BMWCarDataDescriptors::Ident($descriptor) . '_T';
+        $tID = $this->VarID($tIdent);
+        if ($tID && !$this->IsArchived($tID)) {
+            $this->DeleteVar($tIdent);
+        }
     }
 
     /**
@@ -1432,10 +1495,11 @@ class BMWCarData extends IPSModule
             $this->SendDebug('API', 'Container nicht angelegt (HTTP ' . $code . ')', 0);
             return 0;
         }
+        $fetchedAt = time();
         [$code, $data] = $this->ApiRequest('GET', '/customers/vehicles/' . rawurlencode($vin) . '/telematicData?containerId=' . rawurlencode($containerID));
         $this->ApiRequest('DELETE', '/customers/containers/' . rawurlencode($containerID));
         $values = is_array($data) ? ($data['telematicData'] ?? ($data['data'] ?? [])) : [];
-        $count = is_array($values) ? $this->ProcessValues($values, false) : 0;
+        $count = is_array($values) ? $this->ProcessValues($values, false, $fetchedAt) : 0;
         $this->SendDebug('API', $count . ' Werte nachgeladen', 0);
         return $count;
     }

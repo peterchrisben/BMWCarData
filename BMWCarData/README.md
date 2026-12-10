@@ -14,7 +14,7 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 | Abruf über die API | Automatisch nach Fahrtende, bei Ladebeginn/-ende und alle x Stunden (Standard 2) alle angezeigten Werte holen |
 | Anzeige → Themen-Ordner | Variablen in Dummy-Instanzen je Thema einsortieren (Standard an) |
 | Anzeige → Variablen automatisch sortieren | Ordnet die Variablen nach Themen (Standard an) |
-| Anzeige → Zeitpunkt der Messung | Legt zu jedem Wert eine Zeitpunkt-Variable an |
+| Anzeige → Zeitpunkt der Messung | Legt zu jedem gemessenen Wert eine Zeitpunkt-Variable an (Standard aus); nicht für Werte, die BMW selbst berechnet. Aus = Zeitpunkt-Variablen werden entfernt |
 | Verbindung → Verbindung prüfen alle | MQTT-Keep-Alive (Standard 60 Sekunden) |
 
 ## Feste Variablen
@@ -22,7 +22,7 @@ Holt die Fahrzeugdaten live über BMW CarData Streaming. Einrichtung und Hinterg
 | Variable | Bedeutung |
 |---|---|
 | Verbindung | Verbunden / Verbindet … / Unterbrochen / Anmeldung nötig (ersetzt seit Build 11 „Stream verbunden“) |
-| Letzte Daten | Zeitpunkt der letzten Werte aus dem Stream |
+| Zuletzt live vom Auto | Wann das Auto zuletzt etwas über den Stream geschickt hat (bis Build 16 „Letzte Daten“) |
 | API-Abrufe heute übrig | Verbleibende API-Abrufe des Tages (von 50); Stream-Daten zählen nicht |
 | Letzter API-Abruf | Zeitpunkt des letzten Abrufs über die API |
 

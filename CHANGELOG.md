@@ -2,6 +2,16 @@
 
 ## Version 1.0
 
+### Build 17 (10.12.2026)
+
+#### Geändert
+- **Zeitpunkt der Messung nur noch, wo er Sinn hat:** Werte, die BMW selbst berechnet (z. B. „Ladestand (Prognose)“), stempelt BMW mit der Uhrzeit der Abfrage. Das Modul erkennt das beim API-Abruf und legt für diese Werte keine „(Zeitpunkt)“-Variable mehr an; vorhandene werden entfernt.
+- Häkchen „Zeitpunkt anlegen“ aus → alle Zeitpunkt-Variablen werden entfernt (vorher blieben sie stehen). Archivierte bleiben erhalten.
+- „Letzte Daten“ heißt jetzt **„Zuletzt live vom Auto“** (nur, wenn du den Namen nicht selbst geändert hast).
+
+#### Behoben
+- Seltene Warnung „Ident darf nicht leer sein“ beim Statuswechsel des Client Socket während eines Modul-Updates.
+
 ### Build 16 (10.12.2026)
 
 Vorbereitung für den Module Store.
