@@ -343,7 +343,7 @@ class BMWCarData extends IPSModule
             $parts[] = GetValueFormatted($id);
         }
         $last = @$this->GetIDForIdent('LastMessage') ? (int) $this->GetValue('LastMessage') : 0;
-        $parts[] = 'Stream zuletzt ' . ($last > 0 ? date('d.m. H:i', $last) : 'noch nie');
+        $parts[] = 'Auto zuletzt live ' . ($last > 0 ? date('d.m. H:i', $last) : 'noch nie');
         $api = @$this->GetIDForIdent('LastApiFetch') ? (int) $this->GetValue('LastApiFetch') : 0;
         $parts[] = 'API zuletzt ' . ($api > 0 ? date('d.m. H:i', $api) : 'noch nie');
         $parts[] = 'API heute noch ' . $this->ApiCallsLeft();

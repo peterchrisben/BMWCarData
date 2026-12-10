@@ -225,6 +225,10 @@
           "type": "CheckBox",
           "name": "ShowValueTime",
           "caption": "Zu jedem Wert den Zeitpunkt der Messung im Fahrzeug anlegen"
+        },
+        {
+          "type": "Label",
+          "caption": "Die Zeitpunkt-Variablen entstehen erst, wenn der jeweilige Wert wieder von BMW kommt (Stream oder API-Abruf). Sofort: „Aktuelle Werte jetzt abrufen“. Für Werte, die BMW selbst berechnet (z. B. Prognosen), gibt es keinen Zeitpunkt. Häkchen aus = Zeitpunkt-Variablen werden entfernt (archivierte bleiben)."
         }
       ]
     },

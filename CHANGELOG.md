@@ -2,6 +2,15 @@
 
 ## Version 1.0
 
+### Build 18 (10.12.2026)
+
+#### Geändert
+- Hinweis unter dem Schalter „Zeitpunkt der Messung“: Die Zeitpunkt-Variablen entstehen erst mit dem nächsten Wert von BMW (sofort per „Aktuelle Werte jetzt abrufen“), berechnete Werte bekommen keinen Zeitpunkt.
+- Überblickszeile: „Auto zuletzt live“ statt „Stream zuletzt“.
+
+#### Dokumentation
+- README überarbeitet und gegliedert (Stream und API, Zeitpunkt der Messung, Werte auswählen, Anzeige, Anmeldung und Verbindung), neue Abschnitte „Fehlersuche“ und „Datenschutz“.
+
 ### Build 17 (10.12.2026)
 
 #### Geändert

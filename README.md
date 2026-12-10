@@ -1,17 +1,18 @@
 # BMWCarData
 
-Aktuelle Version: 1.0 (Build 17)
+Aktuelle Version: 1.0 (Build 18)
 
 Fahrzeugdaten von BMW (und MINI) **live** in Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.
 
 ## Was das Modul kann
 
-- Anmeldung bei BMW direkt aus dem Instanz-Formular (Code im Browser bestätigen – fertig)
-- Live-Daten per Stream: Sobald sich im Auto ein Wert ändert, schickt BMW ihn an Symcon
-- Alle Werte, die du im BMW-Portal für den Datenstrom auswählst, werden automatisch als Variablen angelegt (mit deutschen Namen für die wichtigsten Werte, z. B. Ladestand, Reichweite, Kilometerstand, Türen, Reifendruck, Position)
-- Tokens werden automatisch erneuert, die Verbindung wird überwacht und bei Bedarf neu aufgebaut
-- Optional: Werte einmalig über die CarData-API abrufen (für einen ersten Stand; BMW erlaubt 50 Abrufe pro Tag). Die Variable **„API-Abrufe heute übrig“** zeigt, wie viele noch frei sind.
+- **Anmeldung bei BMW** direkt aus dem Instanz-Formular (Code im Browser bestätigen – fertig). Tokens werden automatisch erneuert.
+- **Live-Daten per Stream:** Sobald sich im Auto ein Wert ändert, schickt BMW ihn an Symcon.
+- **Automatischer Abruf über die API** für Werte, die BMW nicht oder selten über den Stream schickt (z. B. Kilometerstand): nach Fahrtende, bei Ladebeginn/-ende und alle 2 Stunden – mit Rücksicht auf das Tageslimit von 50 Abrufen.
+- **Variablen automatisch:** Jeder Wert, den BMW schickt, wird eine Variable – mit deutschem Namen, übersetzten Textwerten, Einheiten und passenden Ja/Nein-Beschriftungen, einsortiert in Themen-Ordner (Batterie & Laden, Reichweite, Türen, Reifen …).
+- **Werte auswählen:** Jede Variable einzeln an- und abwählbar. Archivierte Variablen werden dabei nie gelöscht.
+- **Verbindung überwacht:** Variable „Verbindung“ mit Klartext, nach jeder Störung eine Erledigt-Meldung im Log, wachsende Wartezeit, wenn BMW die Anmeldung ablehnt.
 
 Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 
@@ -29,7 +30,7 @@ Nur lesend – BMW CarData erlaubt keine Befehle an das Fahrzeug.
 
 ## Installation
 
-Über den **Module Store** in der Verwaltungskonsole: nach „BMW CarData“ suchen und installieren.
+Über den **Module Store** in der Verwaltungskonsole: nach **„BMW CarData Live“** suchen und installieren (Beta-Kanal). Nicht zu verwechseln mit dem Modul „BMW CarData“ eines anderen Entwicklers – beide nicht gleichzeitig mit derselben BMW ID betreiben.
 
 ## Einrichtung
 
@@ -89,23 +90,48 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 
 ## Gut zu wissen
 
-- BMW schickt über den Stream nur **Änderungen**, und das je nach Fahrzeug sehr unterschiedlich: Position, Reichweite oder Türen kommen oft live, andere Werte (z. B. Kilometerstand, Ladestand) teils nur selten oder gar nicht. Ein parkendes Auto sendet wenig. Deshalb holt das Modul zusätzlich **automatisch über die API** alle angezeigten Werte (Bereich „Abruf über die API“):
+### Stream und API
+
+- BMW schickt über den Stream nur **Änderungen**, und das je nach Fahrzeug sehr unterschiedlich: Position, Reichweite oder Türen kommen oft live, andere Werte (z. B. Kilometerstand, Ladestand) teils nur selten oder gar nicht. Ein parkendes Auto schläft und sendet gar nichts. Deshalb holt das Modul zusätzlich **automatisch über die API** alle angezeigten Werte (Bereich „Abruf über die API“):
   - nach **Fahrtende** (Fahrzeug steht / Zündung aus), höchstens alle 10 Minuten,
   - bei **Ladebeginn und Ladeende**,
   - und **regelmäßig** alle 2 Stunden (einstellbar, 0 = aus).
-  Jeder Abruf kostet 1 der 50 API-Abrufe pro Tag; 10 bleiben immer als Reserve für „Aktuelle Werte jetzt abrufen“.
-- In der Liste „Werte auswählen“ zeigt die Spalte **„Zuletzt vom Stream“**, wann BMW einen Wert zuletzt live geschickt hat. So siehst du, welche Werte dein Auto streamt und welche nur über die API kommen. Hinweis: Im Objektbaum zeigt Symcon bei jeder Variable die letzte **Änderung** – kommt derselbe Wert erneut, bleibt dort das alte Datum stehen.
-- Das Tageslimit von 50 gilt nur für die **API** (Button „Aktuelle Werte jetzt abrufen“, VIN-Ermittlung). Daten aus dem **Stream** zählen nicht dazu. Der Zähler im Modul beginnt um Mitternacht neu. Nutzen andere Programme dieselbe BMW ID für API-Abrufe, zählt BMW diese mit – meldet BMW „Limit erreicht“, setzt das Modul den Zähler auf 0.
-- Die Anmeldung bleibt gültig, solange Symcon die Tokens regelmäßig erneuert. War Symcon länger aus (ca. 2 Wochen), einfach neu anmelden.
+- Jeder Abruf kostet 1 der **50 API-Abrufe pro Tag**; 10 bleiben immer als Reserve für „Aktuelle Werte jetzt abrufen“. Der Stream zählt nicht dazu. Der Zähler beginnt um Mitternacht neu. Nutzen andere Programme dieselbe BMW ID für API-Abrufe, zählt BMW diese mit – meldet BMW „Limit erreicht“, setzt das Modul den Zähler auf 0.
+- Die API liefert immer den **letzten Stand, den das Auto an BMW geschickt hat** – schläft das Auto, ist das kein neuerer Stand als beim letzten Stream-Wert.
+- **„Zuletzt live vom Auto“** zeigt, wann das Auto zuletzt etwas über den Stream geschickt hat – also wann es zuletzt wach war (Fahren, Laden, Aufschließen). Werte, die das Modul danach über die API holt, ändern diese Zeit nicht.
+- In der Liste „Werte auswählen“ zeigt die Spalte **„Zuletzt vom Stream“**, wann BMW einen Wert zuletzt live geschickt hat. So siehst du, welche Werte dein Auto streamt und welche nur über die API kommen.
+- Im Objektbaum zeigt Symcon bei jeder Variable, wann sie sich zuletzt **geändert** hat. Kommt derselbe Wert erneut, schreibt das Modul ihn nicht neu – dort bleibt das alte Datum stehen.
+
+### Zeitpunkt der Messung
+
+- Unter „Anzeige“ (Standard aus) legt das Modul zu jedem gemessenen Wert eine Variable „(Zeitpunkt)“ an. Sie zeigt, **von wann der Wert im Auto ist** – z. B. „Ladestand Hochvoltbatterie (Zeitpunkt)“ = 17:44, auch wenn der Wert erst um 19:30 über die API kam.
+- Die Zeitpunkt-Variablen entstehen erst, wenn der jeweilige Wert wieder von BMW kommt (Stream oder API-Abruf). Sofort geht es mit „Aktuelle Werte jetzt abrufen“.
+- Werte, die BMW selbst berechnet (z. B. „Ladestand (Prognose)“), stempelt BMW nur mit der Uhrzeit der Abfrage. Das Modul erkennt das und legt für sie **keinen** Zeitpunkt an (eine kurz nach dem Einschalten entstandene verschwindet beim nächsten Abruf wieder).
+- Häkchen aus = alle Zeitpunkt-Variablen werden entfernt (archivierte bleiben).
+
+### Werte auswählen
+
+- Werte, die du nicht sehen willst, wählst du unter **„Werte auswählen“** ab: Häkchen raus und **„Änderungen übernehmen“** – die Variable verschwindet und kommt auch nicht wieder. Am BMW-Datenstream musst du nichts ändern.
+- Neue Werte erscheinen immer erst einmal und stehen sofort in der Liste.
+- Häkchen wieder rein und übernehmen: Die Variable ist **sofort** wieder da, mit dem zuletzt bekannten Wert (das Modul merkt sich die Werte ausgeblendeter Daten weiter, ganz ohne API-Abruf). Kennt das Modul noch keinen Wert, holt es ihn einmal über die API nach (3 Abrufe, höchstens einmal am Tag je Wert).
+- „Alle anhaken“ / „Alle Häkchen entfernen“ setzen die Häkchen der ganzen Liste (wirksam nach „Änderungen übernehmen“).
+- **Archivierte Variablen werden nie gelöscht:** Ohne Häkchen bleiben sie bestehen und werden weiter aktualisiert (Spalte „Archiv“: „archiviert – bleibt erhalten“). Wer sie wirklich entfernen will, schaltet zuerst die Archivierung aus und übernimmt dann.
+- Möchtest du gar keine neuen Variablen mehr bekommen, nimm unter „Anzeige“ das Häkchen „Neue Werte von BMW automatisch als Variable anlegen“ raus.
+
+### Anzeige
+
+- **Namen und Werte auf Deutsch** (Standard an): Alle rund 290 Werte aus dem BMW-Katalog haben einen verständlichen deutschen Namen, Textwerte werden übersetzt (z. B. `NOCHARGING` → „Lädt nicht“, `PRICE_OPTIMIZED` → „Preisoptimiert“), Ja/Nein-Werte bekommen passende Beschriftungen („Offen/Geschlossen“, „Eingesteckt/Nicht eingesteckt“, „Fährt/Steht“ …), Datumswerte erscheinen als „05.10.2026 09:59“, der Reifendruck in **bar** statt kPa. Häkchen aus = Rohdaten von BMW, praktisch für eigene Skripte. Von dir umbenannte Variablen behalten ihren Namen.
+- **Themen-Ordner** (Standard an): Die Variablen landen in Dummy-Instanzen unter der BMW-Instanz. Die Ordner entstehen automatisch, leere verschwinden wieder. Ausgeschaltet wandern die Variablen zurück direkt unter die Instanz – ID, Archiv und Verknüpfungen bleiben erhalten. Die Ordner kannst du umbenennen oder verschieben.
+- **Automatisch sortieren** (Standard an): **Batterie & Laden → Reichweite & Verbrauch → Fahrzeug & Fahrten → Position → Türen, Fenster & Klappen → Klima → Reifen → Service & 12-V-Batterie → Fahrzeuginfo → Sonstiges**, innerhalb eines Themas die wichtigsten Werte oben, der Rest alphabetisch.
+- **Darstellungen** setzt das Modul selbst (Einheit, Nachkommastellen, Ja/Nein-Texte). Eine eigene Darstellung, die du an einer Variable einstellst, hat Vorrang und bleibt erhalten.
+- Das Formular zeigt oben eine **Überblickszeile** (Stream, Ladestand, Ladestatus, Auto zuletzt live, API-Abrufe). „Einrichtung“ ist nur aufgeklappt, solange du noch nicht angemeldet bist.
+
+### Anmeldung und Verbindung
+
+- Die Anmeldung bleibt gültig, solange Symcon die Tokens regelmäßig erneuert (alle 45 Minuten, dabei wird der Stream kurz und ohne Meldung neu verbunden). War Symcon länger aus (ca. 2 Wochen), einfach neu anmelden.
 - Pro BMW ID ist nur **eine** Stream-Verbindung möglich (siehe Einschränkungen).
+- BMW trennt den Stream gelegentlich von sich aus („Fehler beim Lesen: End of file“ bzw. „stream truncated“ im Log des Client Socket). Das Modul verbindet automatisch neu, meist innerhalb einer Minute.
 - Lehnt BMW die Anmeldung am Stream mehrfach ab, wartet das Modul zunehmend länger bis zum nächsten Versuch (30 s, 1 min, 2 min, dann alle 5 min). Schnelle Wiederholungen können bei BMW sonst zu einer Sperre führen.
-- Die Variablen landen in **Themen-Ordnern** (Dummy-Instanzen unter der BMW-Instanz). Die Ordner entstehen automatisch, sobald der erste Wert eines Themas ankommt, und leere Ordner verschwinden wieder. Schaltest du das unter „Anzeige“ aus, wandern die Variablen zurück direkt unter die Instanz – mit gleicher ID, Archiv und Verknüpfungen bleiben erhalten. Die Ordner kannst du umbenennen oder verschieben.
-- Die Reihenfolge ist automatisch nach Themen sortiert: **Batterie & Laden → Reichweite & Verbrauch → Fahrzeug & Fahrten → Position → Türen, Fenster & Klappen → Klima → Reifen → Service & 12-V-Batterie → Fahrzeuginfo → Sonstiges**. Innerhalb eines Themas stehen die wichtigsten Werte oben, der Rest alphabetisch. Wer selbst sortieren möchte, schaltet das unter „Anzeige“ aus.
-- **Namen und Werte auf Deutsch** (Standard an): Alle rund 290 Werte aus dem BMW-Katalog haben einen verständlichen deutschen Namen, Textwerte werden übersetzt (z. B. `NOCHARGING` → „Lädt nicht“, `PRICE_OPTIMIZED` → „Preisoptimiert“, `CHARGING_CABLE_NOT_LOCKED` → „Nicht verriegelt“), Ja/Nein-Werte bekommen passende Beschriftungen („Offen/Geschlossen“, „Eingesteckt/Nicht eingesteckt“, „Fährt/Steht“ …) und Datumswerte werden als „05.10.2026 09:59“ angezeigt, der Reifendruck in **bar** statt kPa. Ideal für die Visualisierung. Schaltest du das Häkchen aus, stehen wieder die Rohdaten von BMW in den Variablen – praktisch für eigene Skripte. Von dir umbenannte Variablen behalten ihren Namen.
-- Werte, die du nicht sehen willst, wählst du in der Instanz unter **„Werte auswählen“** ab: Häkchen raus und **„Änderungen übernehmen“** – die Variable verschwindet und kommt auch nicht wieder. Am BMW-Datenstream musst du nichts ändern. Neue Werte erscheinen immer erst einmal und stehen sofort in der Liste. Häkchen wieder rein und übernehmen: Die Variable ist **sofort** wieder da, mit dem zuletzt bekannten Wert (das Modul merkt sich die Werte ausgeblendeter Daten weiter, ganz ohne API-Abruf). Kennt das Modul noch keinen Wert, holt es ihn einmal über die API nach (3 Abrufe, höchstens einmal am Tag je Wert). „Alle anhaken“ / „Alle Häkchen entfernen“ setzen die Häkchen der ganzen Liste. **Archivierte Variablen werden nie gelöscht:** Ohne Häkchen bleiben sie bestehen und werden weiter aktualisiert (Spalte „Archiv“: „archiviert – bleibt erhalten“). Wer sie wirklich entfernen will, schaltet zuerst die Archivierung aus und übernimmt dann.
-- **„Zuletzt live vom Auto“** zeigt, wann das Auto zuletzt etwas über den Stream geschickt hat – also wann es zuletzt wach war (Fahren, Laden, Aufschließen). Werte, die das Modul danach über die API holt, ändern diese Zeit nicht. Steht dort z. B. 17:44, schläft das Auto seitdem und auch die API liefert nichts Neueres.
-- **Zeitpunkt der Messung** (unter „Anzeige“, Standard aus): legt zu jedem gemessenen Wert eine Variable „(Zeitpunkt)“ an, die zeigt, von wann der Wert im Auto ist. Werte, die BMW selbst berechnet (z. B. Prognosen), stempelt BMW nur mit der Uhrzeit der Abfrage – für sie legt das Modul keinen Zeitpunkt an. Häkchen aus = alle Zeitpunkt-Variablen werden entfernt (archivierte bleiben).
-- Das Formular zeigt oben eine **Überblickszeile** (Stream, Ladestand, Ladestatus, letzte Daten, API-Abrufe). „Einrichtung“ ist nur aufgeklappt, solange du noch nicht angemeldet bist; „Anzeige“ und „Verbindung“ sind zugeklappt. Möchtest du keine neuen mehr bekommen, nimm das Häkchen „Neue Werte automatisch als Variablen anlegen“ raus.
 
 ## Instanz-Status
 
@@ -121,14 +147,14 @@ Danach erscheinen die Variablen nach und nach – immer dann, wenn das Auto eine
 
 ## Meldungen im Symcon-Log
 
-Auf jede rote oder orange Meldung folgt eine Erledigt-Meldung, sobald wieder alles läuft – auch nach einem Neustart von Symcon. Sie erscheint lila als Benachrichtigung – wie „Verbindung hergestellt“ von Connect Control (Symcon erlaubt Modulen keine grünen Erfolgsmeldungen).
+Auf jede Warnung (gelb) oder Fehlermeldung (rot) folgt eine Erledigt-Meldung, sobald wieder alles läuft – auch nach einem Neustart von Symcon. Sie erscheint lila als Benachrichtigung – wie „Verbindung hergestellt“ von Connect Control (Symcon erlaubt Modulen keine grünen Erfolgsmeldungen).
 
 | Meldung | Farbe | Erledigt-Meldung |
 |---|---|---|
-| Client Socket: „Fehler beim Lesen …“ (z. B. nächtliche Zwangstrennung des Providers; schreibt Symcon selbst) | rot | „Stream wieder verbunden – alles läuft wieder (unterbrochen seit …, … Min.)“ |
-| Verbindung zum BMW-Stream seit … unterbrochen (erst nach 10 Minuten) | orange | dito |
-| Stream lehnt die Verbindung ab | orange | dito |
-| Token-Erneuerung abgelehnt / Anmeldung fehlgeschlagen | rot / orange | „Anmeldung bei BMW wieder gültig – alles läuft wieder“ |
+| Client Socket: „Fehler beim Lesen …“ (z. B. BMW trennt oder nächtliche Zwangstrennung des Providers; schreibt Symcon selbst) | gelb | „Stream wieder verbunden – alles läuft wieder (unterbrochen seit …, … Min.)“ |
+| Verbindung zum BMW-Stream seit … unterbrochen (erst nach 10 Minuten) | gelb | dito |
+| Stream lehnt die Verbindung ab | gelb | dito |
+| Token-Erneuerung abgelehnt / Anmeldung fehlgeschlagen | rot / gelb | „Anmeldung bei BMW wieder gültig – alles läuft wieder“ |
 
 Das geplante Neuverbinden alle 45 Minuten (neues Token) läuft ohne Meldung. Kurze Aussetzer ohne Fehlermeldung bleiben ebenfalls leise.
 
@@ -141,6 +167,16 @@ Das geplante Neuverbinden alle 45 Minuten (neues Token) läuft ohne Meldung. Kur
 | `BMWCD_RefreshTokens($id);` | Tokens sofort erneuern |
 | `BMWCD_DetectVIN($id);` | VIN aus dem BMW-Konto ermitteln (wird verwendet, solange das Feld „VIN“ leer ist) |
 | `BMWCD_StartLogin($id);` / `BMWCD_Logout($id);` | Anmelden / Abmelden |
+
+## Fehlersuche
+
+- Ganz unten im Instanz-Formular steht die **installierte Version** (z. B. „Modul 1.0 (Build 18) vom …“) – so siehst du, ob ein Update angekommen ist.
+- Was die Instanz gerade tut, zeigt der **Debug** der Instanz (Socket, MQTT, Token, API, Störung). Für Verbindungsprobleme zusätzlich den Debug des Client Socket öffnen.
+- Bei Fragen bitte Debug-Ausschnitt und Log-Zeilen mitschicken – vorher GCID und VIN unkenntlich machen.
+
+## Datenschutz
+
+Das Modul spricht nur mit BMW (Anmeldung, Stream, API). Client ID und Tokens liegen in der Instanz in deinem Symcon. Es werden keine Daten an Dritte geschickt.
 
 ## Technik
 
