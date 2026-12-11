@@ -1,7 +1,7 @@
 # BMW Data Stream – Prüfung für den Module Store
 
 Erste Prüfung: 09.10.2026 (Build 10) gegen die Store-Regeln (Symcon-Doku „SDK-PHP → Store → Einreichen“).
-Stand: 10.12.2026, Build 20 – die drei Pflichtpunkte sind behoben.
+Stand: 10.12.2026, Build 21 – die drei Pflichtpunkte sind behoben.
 
 ## Behoben in Build 16
 

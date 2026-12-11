@@ -2,6 +2,11 @@
 
 ## Version 1.0
 
+### Build 21 (11.12.2026)
+
+#### Behoben
+- Beim Löschen einer Instanz schrieb Symcon eine lange Fehlermeldung („Instanz … existiert nicht“, „Uncaught TypeError: json_decode()“): Die Trennung vom Client Socket (FM_DISCONNECT) kam noch an, als die Instanz schon weg war. Solche Meldungen werden jetzt ignoriert.
+
 ### Build 20 (11.12.2026)
 
 #### Behoben

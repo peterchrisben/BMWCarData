@@ -1,6 +1,6 @@
 # BMW Data Stream
 
-Aktuelle Version: 1.0 (Build 20)
+Aktuelle Version: 1.0 (Build 21)
 
 Fahrzeugdaten von BMW (und MINI) **live** in Symcon – direkt über die offizielle Schnittstelle **BMW CarData Streaming**.
 Kein Smartcar, kein Zusatzdienst, keine Kosten.

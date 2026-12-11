@@ -197,6 +197,9 @@ class BMWDataStream extends IPSModule
 
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
     {
+        if (!IPS_InstanceExists($this->InstanceID)) {
+            return;   // Instanz wird gerade gelöscht – Symcon meldet dabei noch FM_DISCONNECT
+        }
         switch ($Message) {
             case IPS_KERNELSTARTED:
             case FM_CONNECT:
