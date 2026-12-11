@@ -1,7 +1,7 @@
-# BMWCarData – Prüfung für den Module Store
+# BMW Data Stream – Prüfung für den Module Store
 
 Erste Prüfung: 09.10.2026 (Build 10) gegen die Store-Regeln (Symcon-Doku „SDK-PHP → Store → Einreichen“).
-Stand: 10.12.2026, Build 19 – die drei Pflichtpunkte sind behoben.
+Stand: 10.12.2026, Build 20 – die drei Pflichtpunkte sind behoben.
 
 ## Behoben in Build 16
 
@@ -36,7 +36,7 @@ Stand: 10.12.2026, Build 19 – die drei Pflichtpunkte sind behoben.
 
 ## Für die Einreichung
 - Bundle-ID: `io.github.peterchrisben.bmwcardata`
-- Store-Name: „BMW Data Stream“ (ohne „Symcon“; klar unterscheidbar vom Modul „BMW CarData“ eines anderen Entwicklers). Instanz-Alias ebenso.
+- Store-Name: „BMW Data Stream“ (ohne „Symcon“; klar unterscheidbar vom Modul „BMW CarData“ eines anderen Entwicklers). Instanz-Alias, Modulname (Spalte „Typ“) und Bibliotheksname ebenso (Build 20). Nur das GitHub-Repo heißt weiter BMWCarData.
 - Kategorien: Geräte, Energie
 - Lokalisierung: Deutsch (Doku-Link: README auf GitHub)
 - Kanal: Beta

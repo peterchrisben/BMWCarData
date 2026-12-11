@@ -1,10 +1,10 @@
 {
   "id": "{2A779B29-E739-46D0-8ADB-EE201A9202A6}",
   "author": "Peter Chrisben",
-  "name": "BMWCarData",
+  "name": "BMW Data Stream",
   "url": "https://github.com/peterchrisben/BMWCarData",
   "compatibility": { "version": "8.0" },
   "version": "1.0",
-  "build": 19,
-  "date": 1796860800
+  "build": 20,
+  "date": 1796947200
 }

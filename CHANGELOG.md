@@ -2,6 +2,15 @@
 
 ## Version 1.0
 
+### Build 20 (11.12.2026)
+
+#### Behoben
+- Ja/Nein-Darstellungen ohne die Schlüssel `ContentColorActive`/`ContentColorValue` (in Build 16 ergänzt). Neuere Symcon-Versionen kennen sie in der Wertanzeige nicht und brechen „Übernehmen“ mit „unbekannte Unterparameter“ ab.
+
+#### Geändert
+- Auch **Modul und Bibliothek heißen jetzt „BMW Data Stream“** (Spalte „Typ“ in der Objektliste, Modulverwaltung). Bisher stand dort noch „BMWCarData“ – zum Verwechseln ähnlich mit dem Modul „BMW CarData“ eines anderen Entwicklers. Der Modulordner heißt `BMWDataStream`.
+- Bestehende Instanzen laufen unverändert weiter (Symcon erkennt das Modul an seiner ID). Präfix `BMWCD_`, Variablen, Archiv und Einstellungen bleiben gleich; nur das GitHub-Repo heißt weiter BMWCarData.
+
 ### Build 19 (10.12.2026)
 
 #### Geändert

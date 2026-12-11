@@ -616,8 +616,8 @@ final class BMWCarDataDescriptors
     {
         [$yes, $no] = self::BoolCaptions($descriptor);
         $option = fn(bool $value, string $caption): array => [
-            'Value' => $value, 'Caption' => $caption, 'IconActive' => false, 'IconValue' => '',
-            'ColorActive' => false, 'ColorValue' => -1, 'ContentColorActive' => false, 'ContentColorValue' => -1
+            // nur die laut Symcon-Doku erlaubten Unterparameter – unbekannte (z. B. ContentColor*) brechen ApplyChanges ab
+            'Value' => $value, 'Caption' => $caption, 'IconActive' => false, 'IconValue' => '', 'ColorActive' => false, 'ColorValue' => -1
         ];
         return [
             'PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION,
